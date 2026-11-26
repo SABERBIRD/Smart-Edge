@@ -30,6 +30,10 @@
         <intent>
             <action android:name="com.gau.go.launcherex.theme" />
         </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
+        </intent>
         <provider android:authorities="moe.shizuku.server.shizuku" />
     </queries>
 
@@ -42,6 +46,7 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.SidePanel.M3"
         android:resizeableActivity="true"
+        android:localeConfig="@xml/locales_config"
         tools:targetApi="31">
 
         <activity
@@ -59,6 +64,12 @@
         <activity
             android:name=".SetupActivity"
             android:exported="false"
+            android:theme="@style/Theme.SidePanel.M3" />
+
+        <activity
+            android:name=".PermissionsActivity"
+            android:exported="true"
+            android:label="@string/permissions_dashboard_title"
             android:theme="@style/Theme.SidePanel.M3" />
 
         <activity
@@ -81,6 +92,12 @@
         <activity
             android:name=".SettingsMainActivity"
             android:label="Settings"
+            android:theme="@style/Theme.SidePanel.M3" />
+
+        <activity
+            android:name=".AppPickerActivity"
+            android:label="@string/app_picker_title"
+            android:exported="false"
             android:theme="@style/Theme.SidePanel.M3" />
 
         <activity

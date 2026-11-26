@@ -21,10 +21,14 @@ class PanelPreferences(context: Context) {
         private const val KEY_AUTO_START = "auto_start"
         private const val KEY_SHOW_PILL = "show_pill"
         private const val KEY_HAPTIC_ENABLED = "haptic_enabled"
+        private const val KEY_HAPTIC_INTENSITY = "haptic_intensity"
+        private const val KEY_HANDLE_AUTO_FADE = "handle_auto_fade"
         private const val KEY_PANEL_OPACITY = "panel_opacity"
         private const val KEY_HANDLE_HEIGHT = "handle_height"
         private const val KEY_HANDLE_WIDTH = "handle_width"
         private const val KEY_HANDLE_OFFSET = "handle_offset"
+        private const val KEY_HANDLE_Y_FRACTION = "handle_y_fraction"
+        private const val KEY_HANDLE_Y_FRACTION_LANDSCAPE = "handle_y_fraction_landscape"
         private const val KEY_ACCENT_COLOR = "accent_color"
         private const val KEY_USE_CUSTOM_ACCENT = "use_custom_accent"
         private const val KEY_PANEL_COLUMNS = "panel_columns"
@@ -32,6 +36,7 @@ class PanelPreferences(context: Context) {
 
         private const val KEY_PANEL_RADIUS = "panel_radius"
         private const val KEY_PANEL_BG_COLOR = "panel_bg_color"
+        private const val KEY_USE_CUSTOM_PANEL_BG = "use_custom_panel_bg"
         private const val KEY_HIDE_BG = "hide_bg"
         private const val KEY_SHOW_TOOLS = "show_tools"
         private const val KEY_ICON_SHAPE = "icon_shape"
@@ -41,6 +46,7 @@ class PanelPreferences(context: Context) {
 
         private const val KEY_PILL_WIDTH = "pill_width"
         private const val KEY_PILL_COLOR = "pill_color"
+        private const val KEY_PILL_STYLE = "pill_style"
         private const val KEY_TAP_TO_OPEN = "tap_to_open"
         private const val KEY_DOUBLE_TAP_TO_OPEN = "double_tap_to_open"
         private const val KEY_TRIPLE_TAP_TO_OPEN = "triple_tap_to_open"
@@ -52,15 +58,25 @@ class PanelPreferences(context: Context) {
         private const val KEY_ANIM_SPEED = "animation_speed"
         private const val KEY_PICKER_ANIM_TYPE = "picker_anim_type"
         private const val KEY_PICKER_GAP = "picker_gap"
+        private const val KEY_PICKER_COLUMNS = "picker_columns"
+        private const val KEY_SHOW_RECOMMENDED_APPS = "show_recommended_apps"
+        private const val KEY_APP_LAUNCH_COUNTS = "app_launch_counts"
         private const val KEY_SHOW_SYS_INFO = "show_sys_info"
         private const val KEY_SHOW_SCREENSHOT_TOOL = "show_screenshot_tool"
         private const val KEY_SHOW_TOOLS_PANEL_BUTTON = "show_tools_panel_button"
         private const val KEY_SHOW_POWER_MENU = "show_power_menu"
         private const val KEY_SHOW_VOLUME_KEYS = "show_volume_keys"
         private const val KEY_SHOW_BRIGHTNESS_KEYS = "show_brightness_keys"
+        private const val KEY_SHOW_BOTTOM_ARROW = "show_bottom_arrow"
+        private const val KEY_SHOW_APP_NAMES_MASTER = "show_app_names_master"
+        private const val KEY_SHOW_APP_NAMES = "show_app_names"
+        private const val KEY_SHOW_APP_NAMES_DRAWER = "show_app_names_drawer"
+        private const val KEY_AUTO_CLOSE_TIMEOUT = "auto_close_timeout"
         private const val KEY_HOME_BUTTON_STYLE = "home_button_style"
         private const val KEY_FREEFORM_ENABLED = "freeform_enabled"
         private const val KEY_FREEFORM_WINDOW_MODE = "freeform_window_mode"
+        private const val KEY_FREEFORM_WINDOWING_MODE_INT = "freeform_windowing_mode_int"
+        private const val KEY_USE_SHELL_FOR_FREEFORM = "use_shell_for_freeform"
         private const val KEY_FREEFORM_CUSTOM_W = "freeform_custom_width"
         private const val KEY_FREEFORM_CUSTOM_H = "freeform_custom_height"
         private const val KEY_SCALE_FACTOR = "scale_factor"
@@ -113,12 +129,17 @@ class PanelPreferences(context: Context) {
         const val ACTION_AUTO_ROTATION = 13
         const val ACTION_OPEN_FAVORITE_APP = 14
         const val ACTION_MOVE_HANDLE = 15
+        const val ACTION_MEDIA_PLAY_PAUSE = 16
+        const val ACTION_MEDIA_NEXT = 17
+        const val ACTION_MEDIA_PREV = 18
+        const val ACTION_DND_TOGGLE = 19
 
         const val ANIM_TYPE_SLIDE = "slide"
         const val ANIM_TYPE_POPUP = "popup"
 
         const val SIDE_RIGHT = "right"
         const val SIDE_LEFT = "left"
+        const val SIDE_BOTH = "both"
 
         const val THEME_ORIGIN = "origin"
         const val THEME_HYPEROS = "hyperos"
@@ -133,6 +154,15 @@ class PanelPreferences(context: Context) {
 
         const val STYLE_POWER = "power"
         const val STYLE_CLASSIC = "classic"
+
+        // Pill visual styles
+        const val PILL_STYLE_ROUNDED = "rounded"
+        const val PILL_STYLE_ARC = "arc"
+
+        // Haptic intensity levels (borrowed from QuickBall)
+        const val HAPTIC_LIGHT = 0
+        const val HAPTIC_MEDIUM = 1
+        const val HAPTIC_STRONG = 2
 
         // Theme modes
         const val MODE_SYSTEM = 0
@@ -160,6 +190,7 @@ class PanelPreferences(context: Context) {
         const val DEFAULT_THEME = THEME_ORIGIN
         const val DEFAULT_PANEL_RADIUS = 20
         const val DEFAULT_PANEL_BG = "#E61A1C1E"
+        const val DEFAULT_USE_CUSTOM_PANEL_BG = false
         const val DEFAULT_PILL_COLOR = "#FFFFFF"
         const val DEFAULT_HIDE_BG = false
         val DEFAULT_ICON_SHAPE = SHAPE_SQUIRCLE
@@ -174,7 +205,9 @@ class PanelPreferences(context: Context) {
         const val DEFAULT_BLUR_AMOUNT = 15
         const val DEFAULT_ANIM_SPEED = 400
         const val DEFAULT_PICKER_ANIM = ANIM_TYPE_POPUP
-        const val DEFAULT_PICKER_GAP = 20
+        const val DEFAULT_PICKER_GAP = 12
+        const val DEFAULT_PICKER_COLUMNS = 3
+        const val DEFAULT_SHOW_RECOMMENDED = true
         const val DEFAULT_HOME_BUTTON_STYLE = STYLE_POWER
         const val DEFAULT_THEME_MODE = MODE_SYSTEM
         const val DEFAULT_SHOW_TOOLS = true
@@ -190,6 +223,7 @@ class PanelPreferences(context: Context) {
             putString(KEY_ACCENT_COLOR, DEFAULT_ACCENT_COLOR)
             putString(KEY_PANEL_BG_COLOR, DEFAULT_PANEL_BG)
             putBoolean(KEY_USE_CUSTOM_ACCENT, DEFAULT_USE_CUSTOM_ACCENT)
+            putBoolean(KEY_USE_CUSTOM_PANEL_BG, DEFAULT_USE_CUSTOM_PANEL_BG)
         }
     }
 
@@ -232,6 +266,9 @@ class PanelPreferences(context: Context) {
             KEY_PICKER_MAX_HEIGHT to pickerMaxHeight,
             KEY_SLIDE_SENSITIVITY to slideSensitivity,
             KEY_SWIPE_SENSITIVITY to swipeSensitivity,
+            KEY_AUTO_CLOSE_TIMEOUT to autoCloseTimeout,
+            KEY_FREEFORM_WINDOWING_MODE_INT to freeformWindowingModeInt,
+            KEY_USE_SHELL_FOR_FREEFORM to if (useShellForFreeform) 1 else 0,
             KEY_FREEFORM_CUSTOM_W to freeformCustomWidth,
             KEY_FREEFORM_CUSTOM_H to freeformCustomHeight,
             KEY_THEME_MODE to themeMode
@@ -249,6 +286,7 @@ class PanelPreferences(context: Context) {
             KEY_SHOW_PILL to showPill,
             KEY_HAPTIC_ENABLED to hapticEnabled,
             KEY_USE_CUSTOM_ACCENT to useCustomAccent,
+            KEY_USE_CUSTOM_PANEL_BG to useCustomPanelBg,
             KEY_HIDE_BG to hideBackground,
             KEY_SHOW_TOOLS to showTools,
             KEY_GESTURES_ENABLED to gesturesEnabled,
@@ -266,6 +304,10 @@ class PanelPreferences(context: Context) {
             KEY_SLIDE_VOLUME_ENABLED to slideVolumeEnabled,
             KEY_FREEFORM_ENABLED to freeformEnabled,
             KEY_SHOW_NOTIFICATION_APPS to showNotificationApps,
+            KEY_SHOW_BOTTOM_ARROW to showBottomArrow,
+            KEY_SHOW_APP_NAMES_MASTER to showAppNamesMaster,
+            KEY_SHOW_APP_NAMES to showAppNamesSidebar,
+            KEY_SHOW_APP_NAMES_DRAWER to showAppNamesDrawerRaw,
             KEY_DRAG_TO_SPLIT to dragToSplit,
             KEY_REMEMBER_SCROLL to rememberScroll,
             KEY_AUTO_SHOW_KEYBOARD to autoShowKeyboard
@@ -313,6 +355,9 @@ class PanelPreferences(context: Context) {
                 if (obj.has(KEY_PICKER_MAX_HEIGHT)) putInt(KEY_PICKER_MAX_HEIGHT, obj.getInt(KEY_PICKER_MAX_HEIGHT))
                 if (obj.has(KEY_SLIDE_SENSITIVITY)) putInt(KEY_SLIDE_SENSITIVITY, obj.getInt(KEY_SLIDE_SENSITIVITY))
                 if (obj.has(KEY_SWIPE_SENSITIVITY)) putInt(KEY_SWIPE_SENSITIVITY, obj.getInt(KEY_SWIPE_SENSITIVITY))
+                if (obj.has(KEY_AUTO_CLOSE_TIMEOUT)) putInt(KEY_AUTO_CLOSE_TIMEOUT, obj.getInt(KEY_AUTO_CLOSE_TIMEOUT))
+                if (obj.has(KEY_FREEFORM_WINDOWING_MODE_INT)) putInt(KEY_FREEFORM_WINDOWING_MODE_INT, obj.getInt(KEY_FREEFORM_WINDOWING_MODE_INT))
+                if (obj.has(KEY_USE_SHELL_FOR_FREEFORM)) putInt(KEY_USE_SHELL_FOR_FREEFORM, obj.getInt(KEY_USE_SHELL_FOR_FREEFORM))
                 if (obj.has(KEY_FREEFORM_CUSTOM_W)) putInt(KEY_FREEFORM_CUSTOM_W, obj.getInt(KEY_FREEFORM_CUSTOM_W))
                 if (obj.has(KEY_FREEFORM_CUSTOM_H)) putInt(KEY_FREEFORM_CUSTOM_H, obj.getInt(KEY_FREEFORM_CUSTOM_H))
                 if (obj.has(KEY_THEME_MODE)) putInt(KEY_THEME_MODE, obj.getInt(KEY_THEME_MODE))
@@ -325,6 +370,7 @@ class PanelPreferences(context: Context) {
                 if (obj.has(KEY_SHOW_PILL)) putBoolean(KEY_SHOW_PILL, obj.getBoolean(KEY_SHOW_PILL))
                 if (obj.has(KEY_HAPTIC_ENABLED)) putBoolean(KEY_HAPTIC_ENABLED, obj.getBoolean(KEY_HAPTIC_ENABLED))
                 if (obj.has(KEY_USE_CUSTOM_ACCENT)) putBoolean(KEY_USE_CUSTOM_ACCENT, obj.getBoolean(KEY_USE_CUSTOM_ACCENT))
+                if (obj.has(KEY_USE_CUSTOM_PANEL_BG)) putBoolean(KEY_USE_CUSTOM_PANEL_BG, obj.getBoolean(KEY_USE_CUSTOM_PANEL_BG))
                 if (obj.has(KEY_HIDE_BG)) putBoolean(KEY_HIDE_BG, obj.getBoolean(KEY_HIDE_BG))
                 if (obj.has(KEY_SHOW_TOOLS)) putBoolean(KEY_SHOW_TOOLS, obj.getBoolean(KEY_SHOW_TOOLS))
                 if (obj.has(KEY_GESTURES_ENABLED)) putBoolean(KEY_GESTURES_ENABLED, obj.getBoolean(KEY_GESTURES_ENABLED))
@@ -342,6 +388,10 @@ class PanelPreferences(context: Context) {
                 if (obj.has(KEY_SLIDE_VOLUME_ENABLED)) putBoolean(KEY_SLIDE_VOLUME_ENABLED, obj.getBoolean(KEY_SLIDE_VOLUME_ENABLED))
                 if (obj.has(KEY_FREEFORM_ENABLED)) putBoolean(KEY_FREEFORM_ENABLED, obj.getBoolean(KEY_FREEFORM_ENABLED))
                 if (obj.has(KEY_SHOW_NOTIFICATION_APPS)) putBoolean(KEY_SHOW_NOTIFICATION_APPS, obj.getBoolean(KEY_SHOW_NOTIFICATION_APPS))
+                if (obj.has(KEY_SHOW_BOTTOM_ARROW)) putBoolean(KEY_SHOW_BOTTOM_ARROW, obj.getBoolean(KEY_SHOW_BOTTOM_ARROW))
+                if (obj.has(KEY_SHOW_APP_NAMES_MASTER)) putBoolean(KEY_SHOW_APP_NAMES_MASTER, obj.getBoolean(KEY_SHOW_APP_NAMES_MASTER))
+                if (obj.has(KEY_SHOW_APP_NAMES)) putBoolean(KEY_SHOW_APP_NAMES, obj.getBoolean(KEY_SHOW_APP_NAMES))
+                if (obj.has(KEY_SHOW_APP_NAMES_DRAWER)) putBoolean(KEY_SHOW_APP_NAMES_DRAWER, obj.getBoolean(KEY_SHOW_APP_NAMES_DRAWER))
                 if (obj.has(KEY_DRAG_TO_SPLIT)) putBoolean(KEY_DRAG_TO_SPLIT, obj.getBoolean(KEY_DRAG_TO_SPLIT))
                 if (obj.has(KEY_REMEMBER_SCROLL)) putBoolean(KEY_REMEMBER_SCROLL, obj.getBoolean(KEY_REMEMBER_SCROLL))
                 if (obj.has(KEY_AUTO_SHOW_KEYBOARD)) putBoolean(KEY_AUTO_SHOW_KEYBOARD, obj.getBoolean(KEY_AUTO_SHOW_KEYBOARD))
@@ -368,6 +418,7 @@ class PanelPreferences(context: Context) {
             putString(KEY_UI_THEME, DEFAULT_THEME)
             putInt(KEY_PANEL_RADIUS, DEFAULT_PANEL_RADIUS)
             putString(KEY_PANEL_BG_COLOR, DEFAULT_PANEL_BG)
+            putBoolean(KEY_USE_CUSTOM_PANEL_BG, DEFAULT_USE_CUSTOM_PANEL_BG)
             putBoolean(KEY_HIDE_BG, DEFAULT_HIDE_BG)
             putBoolean(KEY_SHOW_TOOLS, DEFAULT_SHOW_TOOLS)
             putBoolean(KEY_SHOW_TOOLS_PANEL_BUTTON, DEFAULT_SHOW_TOOLS_PANEL)
@@ -391,6 +442,8 @@ class PanelPreferences(context: Context) {
             putInt(KEY_ANIM_SPEED, DEFAULT_ANIM_SPEED)
             putString(KEY_PICKER_ANIM_TYPE, DEFAULT_PICKER_ANIM)
             putInt(KEY_PICKER_GAP, DEFAULT_PICKER_GAP)
+            putInt(KEY_PICKER_COLUMNS, DEFAULT_PICKER_COLUMNS)
+            putBoolean(KEY_SHOW_RECOMMENDED_APPS, DEFAULT_SHOW_RECOMMENDED)
             putBoolean(KEY_SHOW_SYS_INFO, false)
             putBoolean(KEY_SHOW_SCREENSHOT_TOOL, true)
             putBoolean(KEY_SHOW_POWER_MENU, false)
@@ -405,12 +458,18 @@ class PanelPreferences(context: Context) {
             putInt(KEY_THEME_MODE, DEFAULT_THEME_MODE)
             putBoolean(KEY_FREEFORM_ENABLED, false)
             putString(KEY_FREEFORM_WINDOW_MODE, FREEFORM_MODE_STANDARD)
+            putInt(KEY_FREEFORM_WINDOWING_MODE_INT, 5)
+            putBoolean(KEY_USE_SHELL_FOR_FREEFORM, false)
             putInt(KEY_FREEFORM_CUSTOM_W, 80)
             putInt(KEY_FREEFORM_CUSTOM_H, 80)
             putFloat(KEY_SCALE_FACTOR, 1.0f)
             putInt(KEY_PANEL_MAX_HEIGHT, 350)
             putInt(KEY_PICKER_MAX_HEIGHT, 450)
             putBoolean(KEY_SHOW_NOTIFICATION_APPS, false)
+            putBoolean(KEY_SHOW_BOTTOM_ARROW, true)
+            putBoolean(KEY_SHOW_APP_NAMES_MASTER, true)
+            putBoolean(KEY_SHOW_APP_NAMES, true)
+            putBoolean(KEY_SHOW_APP_NAMES_DRAWER, true)
             putBoolean(KEY_DRAG_TO_SPLIT, true)
             putBoolean(KEY_REMEMBER_SCROLL, false)
             putBoolean(KEY_AUTO_SHOW_KEYBOARD, false)
@@ -464,6 +523,10 @@ class PanelPreferences(context: Context) {
         get() = prefs.getString(KEY_PILL_COLOR, DEFAULT_PILL_COLOR) ?: DEFAULT_PILL_COLOR
         set(value) = prefs.edit { putString(KEY_PILL_COLOR, value) }
 
+    var pillStyle: String
+        get() = prefs.getString(KEY_PILL_STYLE, PILL_STYLE_ROUNDED) ?: PILL_STYLE_ROUNDED
+        set(value) = prefs.edit { putString(KEY_PILL_STYLE, value) }
+
     var freeformEnabled: Boolean
         get() = prefs.getBoolean(KEY_FREEFORM_ENABLED, false)
         set(value) = prefs.edit { putBoolean(KEY_FREEFORM_ENABLED, value) }
@@ -471,6 +534,14 @@ class PanelPreferences(context: Context) {
     var freeformWindowMode: String
         get() = prefs.getString(KEY_FREEFORM_WINDOW_MODE, FREEFORM_MODE_STANDARD) ?: FREEFORM_MODE_STANDARD
         set(value) = prefs.edit { putString(KEY_FREEFORM_WINDOW_MODE, value) }
+
+    var freeformWindowingModeInt: Int
+        get() = prefs.getInt(KEY_FREEFORM_WINDOWING_MODE_INT, 5)
+        set(value) = prefs.edit { putInt(KEY_FREEFORM_WINDOWING_MODE_INT, value) }
+
+    var useShellForFreeform: Boolean
+        get() = prefs.getBoolean(KEY_USE_SHELL_FOR_FREEFORM, false)
+        set(value) = prefs.edit { putBoolean(KEY_USE_SHELL_FOR_FREEFORM, value) }
 
     var freeformCustomWidth: Int
         get() = prefs.getInt(KEY_FREEFORM_CUSTOM_W, 80)
@@ -513,12 +584,20 @@ class PanelPreferences(context: Context) {
         set(value) = prefs.edit { putString(KEY_HOME_BUTTON_STYLE, value) }
 
     var pickerGap: Int
-        get() = prefs.getInt(KEY_PICKER_GAP, DEFAULT_PICKER_GAP)
-        set(value) = prefs.edit { putInt(KEY_PICKER_GAP, value) }
+        get() = prefs.getInt(KEY_PICKER_GAP, DEFAULT_PICKER_GAP).coerceIn(0, 36)
+        set(value) = prefs.edit { putInt(KEY_PICKER_GAP, value.coerceIn(0, 36)) }
 
     var useCustomAccent: Boolean
         get() = prefs.getBoolean(KEY_USE_CUSTOM_ACCENT, DEFAULT_USE_CUSTOM_ACCENT)
         set(value) = prefs.edit { putBoolean(KEY_USE_CUSTOM_ACCENT, value) }
+
+    var useCustomPanelBg: Boolean
+        get() = if (prefs.contains(KEY_USE_CUSTOM_PANEL_BG)) {
+            prefs.getBoolean(KEY_USE_CUSTOM_PANEL_BG, DEFAULT_USE_CUSTOM_PANEL_BG)
+        } else {
+            panelBackgroundColor != DEFAULT_PANEL_BG
+        }
+        set(value) = prefs.edit { putBoolean(KEY_USE_CUSTOM_PANEL_BG, value) }
 
     var selectedIconPack: String
         get() = prefs.getString(KEY_ICON_PACK, DEFAULT_ICON_PACK) ?: DEFAULT_ICON_PACK
@@ -576,6 +655,14 @@ class PanelPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_HAPTIC_ENABLED, DEFAULT_HAPTIC)
         set(value) = prefs.edit { putBoolean(KEY_HAPTIC_ENABLED, value) }
 
+    var hapticIntensity: Int
+        get() = prefs.getInt(KEY_HAPTIC_INTENSITY, HAPTIC_MEDIUM)
+        set(value) = prefs.edit { putInt(KEY_HAPTIC_INTENSITY, value) }
+
+    var handleAutoFade: Boolean
+        get() = prefs.getBoolean(KEY_HANDLE_AUTO_FADE, false)
+        set(value) = prefs.edit { putBoolean(KEY_HANDLE_AUTO_FADE, value) }
+
     var blurEnabled: Boolean
         get() = prefs.getBoolean(KEY_BLUR_ENABLED, false)
         set(value) = prefs.edit { putBoolean(KEY_BLUR_ENABLED, value) }
@@ -600,6 +687,14 @@ class PanelPreferences(context: Context) {
         get() = prefs.getInt(KEY_HANDLE_OFFSET, DEFAULT_HANDLE_OFFSET)
         set(value) = prefs.edit { putInt(KEY_HANDLE_OFFSET, value) }
 
+    var handleYFraction: Float
+        get() = prefs.getFloat(KEY_HANDLE_Y_FRACTION, 0.5f)
+        set(value) = prefs.edit { putFloat(KEY_HANDLE_Y_FRACTION, value) }
+
+    var handleYFractionLandscape: Float
+        get() = prefs.getFloat(KEY_HANDLE_Y_FRACTION_LANDSCAPE, 0.5f)
+        set(value) = prefs.edit { putFloat(KEY_HANDLE_Y_FRACTION_LANDSCAPE, value) }
+
     var accentColor: String
         get() = prefs.getString(KEY_ACCENT_COLOR, DEFAULT_ACCENT_COLOR) ?: DEFAULT_ACCENT_COLOR
         set(value) = prefs.edit { putString(KEY_ACCENT_COLOR, value) }
@@ -607,6 +702,63 @@ class PanelPreferences(context: Context) {
     var panelColumns: Int
         get() = (prefs.getInt(KEY_PANEL_COLUMNS, DEFAULT_PANEL_COLS)).coerceIn(1, 2)
         set(value) = prefs.edit { putInt(KEY_PANEL_COLUMNS, value.coerceIn(1, 2)) }
+
+    var pickerColumns: Int
+        get() = (prefs.getInt(KEY_PICKER_COLUMNS, DEFAULT_PICKER_COLUMNS)).coerceIn(2, 3)
+        set(value) = prefs.edit { putInt(KEY_PICKER_COLUMNS, value.coerceIn(2, 3)) }
+
+    var showRecommendedApps: Boolean
+        get() = prefs.getBoolean(KEY_SHOW_RECOMMENDED_APPS, DEFAULT_SHOW_RECOMMENDED)
+        set(value) = prefs.edit { putBoolean(KEY_SHOW_RECOMMENDED_APPS, value) }
+
+    fun recordAppLaunch(packageName: String) {
+        if (packageName.isBlank() || packageName.startsWith("smartedge.tool.")) return
+        try {
+            val raw = prefs.getString(KEY_APP_LAUNCH_COUNTS, "") ?: ""
+            val counts = mutableMapOf<String, Pair<Int, Long>>()
+            if (raw.isNotEmpty()) {
+                raw.split(";").forEach { entry ->
+                    val parts = entry.split("=")
+                    if (parts.size == 2) {
+                        val subParts = parts[1].split(":")
+                        val count = subParts[0].toIntOrNull() ?: 0
+                        val time = if (subParts.size > 1) subParts[1].toLongOrNull() ?: 0L else 0L
+                        counts[parts[0]] = count to time
+                    }
+                }
+            }
+            val currentCount = counts[packageName]?.first ?: 0
+            counts[packageName] = (currentCount + 1) to System.currentTimeMillis()
+            val sorted = counts.entries.sortedWith(
+                compareByDescending<Map.Entry<String, Pair<Int, Long>>> { it.value.second }
+                    .thenByDescending { it.value.first }
+            ).take(50)
+            val serialized = sorted.joinToString(";") { "${it.key}=${it.value.first}:${it.value.second}" }
+            prefs.edit { putString(KEY_APP_LAUNCH_COUNTS, serialized) }
+        } catch (e: Exception) {}
+    }
+
+    fun getTopLaunchedPackages(limit: Int = 6): List<String> {
+        return try {
+            val raw = prefs.getString(KEY_APP_LAUNCH_COUNTS, "") ?: ""
+            if (raw.isEmpty()) return emptyList()
+            raw.split(";")
+                .mapNotNull { entry ->
+                    val parts = entry.split("=")
+                    if (parts.size == 2) {
+                        val subParts = parts[1].split(":")
+                        val count = subParts[0].toIntOrNull() ?: 0
+                        val time = if (subParts.size > 1) subParts[1].toLongOrNull() ?: 0L else 0L
+                        Triple(parts[0], count, time)
+                    } else null
+                }
+                .sortedWith(compareByDescending<Triple<String, Int, Long>> { it.third }.thenByDescending { it.second })
+                .take(limit)
+                .map { it.first }
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
 
     var uiTheme: String
         get() = prefs.getString(KEY_UI_THEME, DEFAULT_THEME) ?: DEFAULT_THEME
@@ -672,6 +824,34 @@ class PanelPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_USE_AUTOMATION_FOR_GESTURES, false)
         set(value) = prefs.edit { putBoolean(KEY_USE_AUTOMATION_FOR_GESTURES, value) }
 
+    var showBottomArrow: Boolean
+        get() = prefs.getBoolean(KEY_SHOW_BOTTOM_ARROW, true)
+        set(value) = prefs.edit { putBoolean(KEY_SHOW_BOTTOM_ARROW, value) }
+
+    var showAppNamesMaster: Boolean
+        get() = prefs.getBoolean(KEY_SHOW_APP_NAMES_MASTER, true)
+        set(value) = prefs.edit { putBoolean(KEY_SHOW_APP_NAMES_MASTER, value) }
+
+    var showAppNamesSidebar: Boolean
+        get() = prefs.getBoolean(KEY_SHOW_APP_NAMES, true)
+        set(value) = prefs.edit { putBoolean(KEY_SHOW_APP_NAMES, value) }
+
+    var showAppNamesDrawerRaw: Boolean
+        get() = prefs.getBoolean(KEY_SHOW_APP_NAMES_DRAWER, true)
+        set(value) = prefs.edit { putBoolean(KEY_SHOW_APP_NAMES_DRAWER, value) }
+
+    var showAppNames: Boolean
+        get() = showAppNamesMaster && showAppNamesSidebar
+        set(value) { showAppNamesSidebar = value }
+
+    var showAppNamesDrawer: Boolean
+        get() = showAppNamesMaster && showAppNamesDrawerRaw
+        set(value) { showAppNamesDrawerRaw = value }
+
+    var autoCloseTimeout: Int
+        get() = prefs.getInt(KEY_AUTO_CLOSE_TIMEOUT, 0)
+        set(value) = prefs.edit { putInt(KEY_AUTO_CLOSE_TIMEOUT, value) }
+
     var onlyOnHome: Boolean
         get() = prefs.getBoolean(KEY_ONLY_ON_HOME, false)
         set(value) = prefs.edit { putBoolean(KEY_ONLY_ON_HOME, value) }
@@ -681,8 +861,13 @@ class PanelPreferences(context: Context) {
         set(value) = prefs.edit { putString(KEY_FAVORITE_APP, value) }
 
     var appLanguage: String
-        get() = prefs.getString("Locale.Helper.Selected.Language", java.util.Locale.getDefault().language) ?: "en"
-        set(value) = prefs.edit { putString("Locale.Helper.Selected.Language", value) }
+        get() = prefs.getString("app_language", null)
+            ?: prefs.getString("Locale.Helper.Selected.Language", null)
+            ?: "en"
+        set(value) = prefs.edit { 
+            putString("app_language", value)
+            putString("Locale.Helper.Selected.Language", value)
+        }
 
     var notchGesturesEnabled: Boolean
         get() = prefs.getBoolean(KEY_NOTCH_GESTURES_ENABLED, false)

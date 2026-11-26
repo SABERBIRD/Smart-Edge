@@ -11,6 +11,10 @@ import android.content.pm.PackageManager
 
 class ToolsSettingsActivity : AppCompatActivity() {
 
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(LocaleHelper.onAttach(newBase))
+    }
+
     private lateinit var binding: ActivitySettingsToolsBinding
     private lateinit var panelPrefs: PanelPreferences
     // private val SHIZUKU_CODE = 1001
@@ -38,13 +42,7 @@ class ToolsSettingsActivity : AppCompatActivity() {
         val viewId = resources.getIdentifier(targetId, "id", packageName)
         if (viewId != 0) {
             val targetView = findViewById<View>(viewId)
-            targetView?.post {
-                val rect = android.graphics.Rect()
-                targetView.getDrawingRect(rect)
-                binding.root.offsetDescendantRectToMyCoords(targetView, rect)
-                binding.toolsScrollView.smoothScrollTo(0, rect.top - 200)
-                targetView.highlightView()
-            }
+            targetView?.let { binding.toolsScrollView.scrollToTargetView(it) }
         }
     }
 

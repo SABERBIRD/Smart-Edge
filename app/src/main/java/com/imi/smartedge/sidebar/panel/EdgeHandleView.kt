@@ -59,6 +59,7 @@ class EdgeHandleView @JvmOverloads constructor(
     private var accumulatedDy = 0f
     private var isSlidingSeek = false
     private var isSlidingVolume = false
+    private var isScrollingApp = false
     private var isTopHalf = false
     private var hasPassedThreshold = false
     private var isTriggered = false
@@ -77,6 +78,78 @@ class EdgeHandleView @JvmOverloads constructor(
     private var dragStartRawX = 0f
     private var lastMoveRawY = 0f
     private var lastMoveRawX = 0f
+
+    fun hasAnyTapAction(): Boolean {
+        return panelPrefs.tapAction != PanelPreferences.ACTION_NONE ||
+               panelPrefs.doubleTapAction != PanelPreferences.ACTION_NONE ||
+               panelPrefs.tripleTapAction != PanelPreferences.ACTION_NONE
+    }
+
+    fun hasAnySlideAction(): Boolean {
+        return panelPrefs.slideBrightnessEnabled || panelPrefs.slideVolumeEnabled
+    }
+
+    fun hasAnyActiveTriggers(): Boolean {
+        return panelPrefs.gesturesEnabled ||
+               hasAnySlideAction() ||
+               hasAnyTapAction() ||
+               panelPrefs.longPressAction != PanelPreferences.ACTION_NONE
+    }
+
+    private fun setTemporaryUntouchable(durationMs: Long) {
+        val params = layoutParams as? WindowManager.LayoutParams ?: return
+        if ((params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) == 0) {
+            params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            updateLayoutSafely(params)
+            handler.postDelayed({
+                val currentParams = layoutParams as? WindowManager.LayoutParams ?: return@postDelayed
+                if (hasAnyActiveTriggers()) {
+                    currentParams.flags = currentParams.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+                    updateLayoutSafely(currentParams)
+                }
+            }, durationMs)
+        }
+    }
+
+    private var internalInsetsListenerProxy: Any? = null
+
+    private fun setupInternalInsetsListener() {
+        try {
+            val listenerClass = Class.forName("android.view.ViewTreeObserver\$OnComputeInternalInsetsListener")
+            val insetsInfoClass = Class.forName("android.view.ViewTreeObserver\$InternalInsetsInfo")
+            val setTouchableInsetsMethod = insetsInfoClass.getMethod("setTouchableInsets", Int::class.javaPrimitiveType)
+            val touchableRegionField = insetsInfoClass.getField("touchableRegion")
+            val addMethod = android.view.ViewTreeObserver::class.java.getMethod("addOnComputeInternalInsetsListener", listenerClass)
+
+            val proxy = java.lang.reflect.Proxy.newProxyInstance(
+                javaClass.classLoader,
+                arrayOf(listenerClass)
+            ) { _, method, args ->
+                if (method.name == "onComputeInternalInsets" && args != null && args.isNotEmpty()) {
+                    val inoutInfo = args[0]
+                    if (!hasAnyActiveTriggers()) {
+                        setTouchableInsetsMethod.invoke(inoutInfo, 3) // 3 = TOUCHABLE_INSETS_REGION
+                        val region = touchableRegionField.get(inoutInfo) as? android.graphics.Region
+                        region?.setEmpty()
+                    } else if (!hasAnyTapAction() && !hasAnySlideAction() && panelPrefs.longPressAction == PanelPreferences.ACTION_NONE) {
+                        setTouchableInsetsMethod.invoke(inoutInfo, 3) // 3 = TOUCHABLE_INSETS_REGION
+                        val region = touchableRegionField.get(inoutInfo) as? android.graphics.Region
+                        val edgeStripWidth = (panelPrefs.pillWidth * density).toInt().coerceAtLeast((16 * density).toInt())
+                        val loc = IntArray(2)
+                        getLocationOnScreen(loc)
+                        val left = if (isRightSide) loc[0] + width - edgeStripWidth else loc[0]
+                        val right = if (isRightSide) loc[0] + width else loc[0] + edgeStripWidth
+                        region?.set(left, loc[1], right, loc[1] + height)
+                    }
+                }
+                null
+            }
+            internalInsetsListenerProxy = proxy
+            addMethod.invoke(viewTreeObserver, proxy)
+        } catch (e: Throwable) {
+            // Silently fall back to standard touch interception
+        }
+    }
 
     /** Long-press runnable: performs action */
     private val longPressRunnable = Runnable {
@@ -113,6 +186,23 @@ class EdgeHandleView @JvmOverloads constructor(
         tapCount = 0
     }
 
+    private val idleFadeRunnable = Runnable {
+        if (panelPrefs.handleAutoFade && !isTouchDown && !isDragMode) {
+            animate().alpha(0.20f).setDuration(400).start()
+        }
+    }
+
+    fun resetIdleFadeTimer() {
+        handler.removeCallbacks(idleFadeRunnable)
+        if (panelPrefs.handleAutoFade) {
+            val normalAlpha = panelPrefs.panelOpacity / 100f
+            if (alpha < normalAlpha) {
+                animate().alpha(normalAlpha).setDuration(150).start()
+            }
+            handler.postDelayed(idleFadeRunnable, 2500L)
+        }
+    }
+
     private val resetAlphaRunnable = Runnable {
         isTempHighAlpha = false
         alpha = panelPrefs.panelOpacity / 100f
@@ -136,7 +226,11 @@ class EdgeHandleView @JvmOverloads constructor(
         )
     }
 
+    var isTouchDown = false
+        private set
+
     private fun enterDragMode() {
+        if (!isTouchDown) return
         isDragMode = true
         vibrateHaptic(40)
 
@@ -156,10 +250,11 @@ class EdgeHandleView @JvmOverloads constructor(
         onTrigger?.invoke()
     }
 
-    private fun handleTap() {        tapCount++
+    private fun handleTap() {
+        tapCount++
         handler.removeCallbacks(tapRunnable)
 
-        // If user reached triple tap, trigger immediately if configured
+        // Instant response on triple tap (no timeout wait required)
         if (tapCount >= 3) {
             if (panelPrefs.tripleTapAction != PanelPreferences.ACTION_NONE) {
                 performAction(panelPrefs.tripleTapAction)
@@ -177,6 +272,7 @@ class EdgeHandleView @JvmOverloads constructor(
         post { 
             updatePill()
             setupImeListener()
+            setupInternalInsetsListener()
         }
     }
 
@@ -213,7 +309,7 @@ class EdgeHandleView @JvmOverloads constructor(
                     val h = if (showPill) (panelPrefs.handleHeight * density).toInt()
                             else (panelPrefs.handleHeight * 1.5f * density).toInt()
                     val safeMargin = (10 * density).toInt()
-                    val maxOffset = (screenHeight / 2) - (h / 2) - safeMargin
+                    val maxOffset = ((screenHeight / 2) - (h / 2) - safeMargin).coerceAtLeast(0)
                     val targetY = (panelPrefs.handleVerticalOffset * density).toInt().coerceIn(-maxOffset, maxOffset)
                     
                     if (params.y != targetY) {
@@ -250,49 +346,105 @@ class EdgeHandleView @JvmOverloads constructor(
         updatePill()
     }
 
+    private val arcPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        style = android.graphics.Paint.Style.STROKE
+        strokeCap = android.graphics.Paint.Cap.ROUND
+    }
+    private val arcRectF = android.graphics.RectF()
+    private var arcStartAngle = 0f
+    private var arcSweepAngle = 100f
+
+    override fun onDraw(canvas: android.graphics.Canvas) {
+        super.onDraw(canvas)
+        if (showPill && panelPrefs.pillStyle == PanelPreferences.PILL_STYLE_ARC) {
+            val strokePx = (panelPrefs.pillWidth * density * 0.8f).coerceIn(2f * density, 8f * density)
+            arcPaint.strokeWidth = strokePx
+            try {
+                arcPaint.color = Color.parseColor(panelPrefs.pillColor)
+            } catch (e: Exception) {
+                arcPaint.color = Color.WHITE
+            }
+            canvas.drawArc(arcRectF, arcStartAngle, arcSweepAngle, false, arcPaint)
+        }
+    }
+
+    private fun updateArcBounds() {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w == 0f || h == 0f) return
+
+        val strokePx = (panelPrefs.pillWidth * density * 0.8f).coerceIn(2f * density, 8f * density)
+        val halfStroke = strokePx / 2f
+        val top = halfStroke
+        val bottom = h - halfStroke
+        val arcIndent = 40f
+        arcSweepAngle = 180f - (2f * arcIndent)
+
+        val visibleWidth = (panelPrefs.pillWidth * density * 2.5f).coerceAtLeast(10f * density)
+        if (isRightSide) {
+            val centerX = w
+            val left = w - visibleWidth
+            val right = 2f * centerX - left
+            arcRectF.set(left, top, right, bottom)
+            arcStartAngle = 90f + arcIndent
+        } else {
+            val centerX = 0f
+            val right = visibleWidth
+            val left = 2f * centerX - right
+            arcRectF.set(left, top, right, bottom)
+            arcStartAngle = 270f + arcIndent
+        }
+    }
+
     fun updatePill() {
         val currentPkg = panelPrefs.currentForegroundPackage
         val hidePillInCurrentApp = panelPrefs.autoHideInFullscreen && panelPrefs.isWhitelistedFromAutoHide(currentPkg)
         
         // Build a unique key for the current visual state to prevent redundant updates
-        val stateKey = "${isRightSide}_${showPill}_${hidePillInCurrentApp}_${panelPrefs.pillColor}_${panelPrefs.handleWidth}_${panelPrefs.pillWidth}_${panelPrefs.panelOpacity}_${isImmersiveMode}"
+        val stateKey = "${isRightSide}_${showPill}_${hidePillInCurrentApp}_${panelPrefs.pillColor}_${panelPrefs.pillStyle}_${panelPrefs.handleWidth}_${panelPrefs.pillWidth}_${panelPrefs.panelOpacity}_${isImmersiveMode}"
         if (stateKey == lastPillState) return
         lastPillState = stateKey
 
         if (showPill && !hidePillInCurrentApp) {
-            val cornerRadius = 12 * density
-            val shape = android.graphics.drawable.GradientDrawable().apply {
-                shape = android.graphics.drawable.GradientDrawable.RECTANGLE
-                if (isRightSide) {
-                    cornerRadii = floatArrayOf(cornerRadius, cornerRadius, 0f, 0f, 0f, 0f, cornerRadius, cornerRadius)
-                } else {
-                    cornerRadii = floatArrayOf(0f, 0f, cornerRadius, cornerRadius, cornerRadius, cornerRadius, 0f, 0f)
-                }
-                
-                try {
-                    val color = Color.parseColor(panelPrefs.pillColor)
-                    setColor(color)
-                } catch (e: Exception) {
-                    setColor(Color.WHITE)
-                }
-                
-                setStroke((1 * density).toInt(), Color.parseColor("#4DFFFFFF"))
-            }
-
-            val triggerWidthDp = panelPrefs.handleWidth
-            val pillWidthDp = panelPrefs.pillWidth
-            val insetDp = (triggerWidthDp - pillWidthDp).coerceAtLeast(0)
-            val insetPx = (insetDp * density).toInt()
-
-            val newInset = if (isRightSide) {
-                android.graphics.drawable.InsetDrawable(shape, insetPx, 0, 0, 0)
+            if (panelPrefs.pillStyle == PanelPreferences.PILL_STYLE_ARC) {
+                background = null
+                updateArcBounds()
             } else {
-                android.graphics.drawable.InsetDrawable(shape, 0, 0, insetPx, 0)
+                val cornerRadius = 12 * density
+                val shape = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                    if (isRightSide) {
+                        cornerRadii = floatArrayOf(cornerRadius, cornerRadius, 0f, 0f, 0f, 0f, cornerRadius, cornerRadius)
+                    } else {
+                        cornerRadii = floatArrayOf(0f, 0f, cornerRadius, cornerRadius, cornerRadius, cornerRadius, 0f, 0f)
+                    }
+                    
+                    try {
+                        val color = Color.parseColor(panelPrefs.pillColor)
+                        setColor(color)
+                    } catch (e: Exception) {
+                        setColor(Color.WHITE)
+                    }
+                    
+                    setStroke((1 * density).toInt(), Color.parseColor("#4DFFFFFF"))
+                }
+
+                val triggerWidthDp = panelPrefs.handleWidth
+                val pillWidthDp = panelPrefs.pillWidth
+                val insetDp = (triggerWidthDp - pillWidthDp).coerceAtLeast(0)
+                val insetPx = (insetDp * density).toInt()
+
+                val newInset = if (isRightSide) {
+                    android.graphics.drawable.InsetDrawable(shape, insetPx, 0, 0, 0)
+                } else {
+                    android.graphics.drawable.InsetDrawable(shape, 0, 0, insetPx, 0)
+                }
+                background = newInset
             }
-            background = newInset
             
             if (!isTempHighAlpha) {
                 alpha = panelPrefs.panelOpacity / 100f
+                resetIdleFadeTimer()
             }
             
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -318,6 +470,8 @@ class EdgeHandleView @JvmOverloads constructor(
 
         when (event.action) {
             MotionEvent.ACTION_DOWN -> {
+                isTouchDown = true
+                resetIdleFadeTimer()
                 startX = event.rawX
                 startY = event.rawY
                 lastMoveRawX = event.rawX
@@ -326,6 +480,7 @@ class EdgeHandleView @JvmOverloads constructor(
                 accumulatedDy = 0f
                 isSlidingSeek = false
                 isSlidingVolume = false
+                isScrollingApp = false
                 isTopHalf = event.y < height / 2
                 dragStartRawY = event.rawY
                 downTime = System.currentTimeMillis()
@@ -333,10 +488,13 @@ class EdgeHandleView @JvmOverloads constructor(
                 isTriggered = false
                 isDragMode = false
 
-                // Schedule long-press → perform action
-                handler.postDelayed(longPressRunnable, ViewConfiguration.getLongPressTimeout().toLong())
+                // Schedule long-press ONLY if long-press action is configured
+                if (panelPrefs.longPressAction != PanelPreferences.ACTION_NONE) {
+                    handler.postDelayed(longPressRunnable, ViewConfiguration.getLongPressTimeout().toLong())
+                }
 
-                if (showPill && panelPrefs.gesturesEnabled) {
+                // Animate scale on down ONLY if an active tap or long-press action exists!
+                if (showPill && (hasAnyTapAction() || panelPrefs.longPressAction != PanelPreferences.ACTION_NONE)) {
                     animate().scaleX(0.85f).scaleY(0.95f).setDuration(100).start()
                 }
 
@@ -364,7 +522,7 @@ class EdgeHandleView @JvmOverloads constructor(
                         
                         // Relative movement: NewPos = StartPos + (CurrentFinger - StartFinger)
                         val dy = event.rawY - dragStartRawY
-                        val maxOffset = (screenH / 2f) - (height / 2f) - safeMargin
+                        val maxOffset = ((screenH / 2f) - (height / 2f) - safeMargin).coerceAtLeast(0f)
                         
                         val newY = (dragStartWindowY + dy).toInt()
                             .coerceIn(-maxOffset.toInt(), maxOffset.toInt())
@@ -393,10 +551,10 @@ class EdgeHandleView @JvmOverloads constructor(
 
                 // ── Slide Seek Gesture (Volume/Brightness) ────────────────────
                 val slideEnabled = panelPrefs.slideBrightnessEnabled || panelPrefs.slideVolumeEnabled
-                if (slideEnabled && !hasPassedThreshold && !isTriggered) {
-                    val absDx = Math.abs(event.rawX - startX)
-                    val absDyFromStart = Math.abs(currentY - startY)
+                val absDx = Math.abs(event.rawX - startX)
+                val absDyFromStart = Math.abs(currentY - startY)
 
+                if (slideEnabled && !hasPassedThreshold && !isTriggered && !isScrollingApp) {
                     if (!isSlidingSeek && absDyFromStart > triggerThreshold / 2 && absDyFromStart > absDx * 2) {
                         // Volume/Brightness takes priority OVER the open-panel gesture
                         val volumeOn = panelPrefs.slideVolumeEnabled
@@ -437,6 +595,21 @@ class EdgeHandleView @JvmOverloads constructor(
                         }
                         return true
                     }
+                } else if (!slideEnabled && !hasPassedThreshold && !isTriggered) {
+                    // Edge seek is DISABLED, but user is moving vertically (scrolling foreground app)
+                    if (!isScrollingApp && absDyFromStart > triggerThreshold / 2 && absDyFromStart > absDx * 2) {
+                        isScrollingApp = true
+                        handler.removeCallbacks(longPressRunnable)
+                        handler.removeCallbacks(holdRunnable)
+                        if (showPill) {
+                            animate().scaleX(1f).scaleY(1f).setDuration(100).start()
+                        }
+                    }
+                }
+
+                // If user is vertically scrolling through the background app, ignore sidebar open
+                if (isScrollingApp) {
+                    return true
                 }
 
                 // ── Normal panel-open gesture ─────────────────────────────────
@@ -493,17 +666,29 @@ class EdgeHandleView @JvmOverloads constructor(
             }
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                isTouchDown = false
                 handler.removeCallbacks(holdRunnable)
                 handler.removeCallbacks(longPressRunnable)
 
                 if (isDragMode) {
                     saveFinalPosition()
                     isDragMode = false
-                    animate().scaleX(1f).scaleY(1f).setDuration(150).start()
+
+                    // Proportional snap-back easing (borrowed from QuickBall)
+                    val screenW = resources.displayMetrics.widthPixels.toFloat()
+                    val snapDistance = Math.abs(event.rawX - (if (isRightSide) screenW else 0f))
+                    val snapDuration = ((snapDistance / screenW) * 350f).coerceIn(180f, 320f).toLong()
+
+                    animate()
+                        .scaleX(1f)
+                        .scaleY(1f)
+                        .setDuration(snapDuration)
+                        .setInterpolator(android.view.animation.PathInterpolator(0.4f, 0f, 0.2f, 1f))
+                        .start()
                     return true
                 }
 
-                if (showPill && !isTriggered && panelPrefs.gesturesEnabled) {
+                if (showPill) {
                     animate().scaleX(1f).scaleY(1f).setDuration(150).start()
                 }
 
@@ -512,16 +697,43 @@ class EdgeHandleView @JvmOverloads constructor(
                     isTriggered = true
                 }
 
-                if (!hasPassedThreshold && !isTriggered && !isSlidingSeek && event.action == MotionEvent.ACTION_UP) {
+                if (event.action == MotionEvent.ACTION_UP && !isTriggered) {
                     val duration = System.currentTimeMillis() - downTime
-                    if (duration < ViewConfiguration.getLongPressTimeout()) {
-                        handleTap()
+                    if (isScrollingApp) {
+                        // User was scrolling the background app!
+                        val gestureDuration = duration.coerceIn(50L, 300L)
+                        val endX = event.rawX
+                        val endY = event.rawY
+                        setTemporaryUntouchable(gestureDuration + 100)
+                        if (!PanelAccessibilityService.dispatchScroll(startX, startY, endX, endY, gestureDuration)) {
+                            AutomationManager.swipe(startX, startY, endX, endY, gestureDuration)
+                        }
+                    } else if (!hasPassedThreshold && !isSlidingSeek) {
+                        if (duration < ViewConfiguration.getLongPressTimeout()) {
+                            if (hasAnyTapAction()) {
+                                handleTap()
+                            } else {
+                                // No tap action in Smart Edge: dispatch tap to foreground app
+                                setTemporaryUntouchable(150L)
+                                if (!PanelAccessibilityService.dispatchTap(event.rawX, event.rawY)) {
+                                    AutomationManager.tap(event.rawX, event.rawY)
+                                }
+                            }
+                        } else if (panelPrefs.longPressAction == PanelPreferences.ACTION_NONE) {
+                            // Long press held but disabled in Smart Edge: dispatch long press to foreground app
+                            setTemporaryUntouchable(550L)
+                            if (!PanelAccessibilityService.dispatchLongPress(startX, startY)) {
+                                AutomationManager.swipe(startX, startY, startX, startY, 500L)
+                            }
+                        }
                     }
                 }
 
                 isSlidingSeek = false
                 isSlidingVolume = false
+                isScrollingApp = false
                 hasPassedThreshold = false
+                resetIdleFadeTimer()
                 return true
             }
         }
@@ -556,6 +768,18 @@ class EdgeHandleView @JvmOverloads constructor(
         val offsetDp = (params.y / density).toInt()
         panelPrefs.handleVerticalOffset = offsetDp
 
+        // Compute Y fraction (0.0 to 1.0) based on screen height for orientation independence
+        val screenH = resources.displayMetrics.heightPixels
+        if (screenH > 0) {
+            val fraction = (params.y.toFloat() / screenH + 0.5f).coerceIn(0.05f, 0.95f)
+            val isLandscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+            if (isLandscape) {
+                panelPrefs.handleYFractionLandscape = fraction
+            } else {
+                panelPrefs.handleYFraction = fraction
+            }
+        }
+
         val newSide = if (isRightSide) PanelPreferences.SIDE_RIGHT else PanelPreferences.SIDE_LEFT
         if (panelPrefs.panelSide != newSide) {
             panelPrefs.panelSide = newSide
@@ -564,13 +788,14 @@ class EdgeHandleView @JvmOverloads constructor(
     }
 
     private fun vibrateHaptic(durationMs: Long = 25) {
-        if (!panelPrefs.hapticEnabled) return
-        val v = context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator ?: return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            v.vibrate(VibrationEffect.createOneShot(durationMs, VibrationEffect.DEFAULT_AMPLITUDE))
-        } else {
-            @Suppress("DEPRECATION")
-            v.vibrate(durationMs)
+        ActionDispatcher.vibrateHaptic(context, panelPrefs, durationMs)
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (panelPrefs.pillStyle == PanelPreferences.PILL_STYLE_ARC) {
+            updateArcBounds()
+            invalidate()
         }
     }
 
@@ -578,6 +803,18 @@ class EdgeHandleView @JvmOverloads constructor(
         super.onLayout(changed, left, top, right, bottom)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             systemGestureExclusionRects = listOf(Rect(0, 0, width, height))
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        internalInsetsListenerProxy?.let { proxy ->
+            try {
+                val listenerClass = Class.forName("android.view.ViewTreeObserver\$OnComputeInternalInsetsListener")
+                val removeMethod = android.view.ViewTreeObserver::class.java.getMethod("removeOnComputeInternalInsetsListener", listenerClass)
+                removeMethod.invoke(viewTreeObserver, proxy)
+            } catch (e: Throwable) {}
+            internalInsetsListenerProxy = null
         }
     }
 
@@ -598,12 +835,25 @@ class EdgeHandleView @JvmOverloads constructor(
             val h = if (showPill) (prefs.handleHeight * density).toInt()
                     else (prefs.handleHeight * 1.5f * density).toInt()
 
-            val maxOffset = (screenH / 2) - (h / 2) - safeMargin
-            val requestedOffset = (prefs.handleVerticalOffset * density).toInt()
+            val maxOffset = ((screenH / 2) - (h / 2) - safeMargin).coerceAtLeast(0)
+            val isLandscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+            val yFraction = if (isLandscape) prefs.handleYFractionLandscape else prefs.handleYFraction
+            val requestedOffset = if (prefs.handleVerticalOffset != PanelPreferences.DEFAULT_HANDLE_OFFSET) {
+                val computed = ((yFraction - 0.5f) * screenH).toInt()
+                if (Math.abs(computed) > 0 || yFraction != 0.5f) computed else (prefs.handleVerticalOffset * density).toInt()
+            } else {
+                ((yFraction - 0.5f) * screenH).toInt()
+            }
 
             params.y = requestedOffset.coerceIn(-maxOffset, maxOffset)
             params.width = (prefs.handleWidth * density).toInt()
             params.height = h
+
+            if (!hasAnyActiveTriggers()) {
+                params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            } else {
+                params.flags = params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+            }
 
             updateLayoutSafely(params)
         }

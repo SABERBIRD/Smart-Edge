@@ -12,9 +12,11 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.TextView
 import androidx.dynamicanimation.animation.SpringAnimation
 import androidx.dynamicanimation.animation.SpringForce
 import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.LinearLayoutManager
 import com.imi.smartedge.sidebar.panel.databinding.SidePanelLayoutBinding
 
 /**
@@ -153,7 +155,7 @@ class SidePanelView @JvmOverloads constructor(
             0
         ) {
             override fun isLongPressDragEnabled(): Boolean {
-                return adapter.isEditMode
+                return true
             }
 
             override fun onMove(
@@ -182,7 +184,7 @@ class SidePanelView @JvmOverloads constructor(
             override fun clearView(recyclerView: androidx.recyclerview.widget.RecyclerView, viewHolder: androidx.recyclerview.widget.RecyclerView.ViewHolder) {
                 super.clearView(recyclerView, viewHolder)
                 val apps = adapter.getApps()
-                val identifiers = apps.map { it.identifier }
+                val identifiers = apps.map { it.identifier }.filter { it != "smartedge.tool.tools" }
                 
                 panelPrefs.setPanelApps(identifiers)
                 updateSideLayout()
@@ -468,11 +470,29 @@ class SidePanelView @JvmOverloads constructor(
     }
 
     fun scrollToApp(identifier: String) {
-        val apps = adapter.currentList
-        val index = apps.indexOfFirst { it.identifier == identifier }
-        if (index != -1) {
-            binding.rvPanelApps.smoothScrollToPosition(index)
-            adapter.highlightItem(identifier)
+        binding.rvPanelApps.post {
+            val apps = adapter.currentList
+            val index = apps.indexOfFirst { it.identifier == identifier }
+            if (index != -1) {
+                val targetPos = if (adapter.showAddButton) (index + 1).coerceAtMost(adapter.itemCount - 1) else index
+                val lm = binding.rvPanelApps.layoutManager as? LinearLayoutManager
+                if (lm != null) {
+                    val scroller = object : androidx.recyclerview.widget.LinearSmoothScroller(context) {
+                        override fun calculateSpeedPerPixel(displayMetrics: android.util.DisplayMetrics): Float {
+                            // 120ms per inch gives a gentle, relaxed glide down to the added app
+                            return 120f / displayMetrics.densityDpi
+                        }
+                        override fun getVerticalSnapPreference(): Int {
+                            return SNAP_TO_END
+                        }
+                    }
+                    scroller.targetPosition = targetPos
+                    lm.startSmoothScroll(scroller)
+                } else {
+                    binding.rvPanelApps.smoothScrollToPosition(targetPos)
+                }
+                adapter.highlightItem(identifier)
+            }
         }
     }
 
@@ -505,7 +525,7 @@ class SidePanelView @JvmOverloads constructor(
     private fun updateNavigationUI() {
         val inFolder = navigationStack.isNotEmpty()
         binding.btnBack.visibility = if (inFolder) View.VISIBLE else View.GONE
-        binding.btnClose.visibility = if (inFolder) View.GONE else View.VISIBLE
+        binding.btnClose.visibility = if (inFolder || !panelPrefs.showBottomArrow) View.GONE else View.VISIBLE
         applyTheme()
         updateSideLayout()
     }
@@ -520,13 +540,9 @@ class SidePanelView @JvmOverloads constructor(
             updateSideLayout()
             
             // Restore scroll position if enabled (only for root level)
-            if (panelPrefs.rememberScroll && navigationStack.isEmpty()) {
+            if (panelPrefs.rememberScroll && navigationStack.isEmpty() && isAttachedToWindow) {
                 binding.rvPanelApps.post {
                     binding.rvPanelApps.scrollBy(0, panelPrefs.lastSidebarScroll)
-                }
-            } else {
-                binding.rvPanelApps.post {
-                    binding.rvPanelApps.scrollToPosition(0)
                 }
             }
             
@@ -563,22 +579,45 @@ class SidePanelView @JvmOverloads constructor(
         val showBrightness = panelPrefs.showBrightnessKeys
         binding.layoutBrightnessTools.visibility = if (showBrightness) View.VISIBLE else View.GONE
         
+        val showNames = panelPrefs.showAppNames
         val showScreenshot = panelPrefs.showScreenshotTool
         binding.btnScreenshot.visibility = if (showScreenshot) View.VISIBLE else View.GONE
-        // Hide screenshot label if button is hidden
+        // Hide screenshot label if button is hidden or app names are hidden
         val screenshotLabel = binding.toolsContainer.getChildAt(binding.toolsContainer.indexOfChild(binding.btnScreenshot) + 1)
-        screenshotLabel?.visibility = if (showScreenshot) View.VISIBLE else View.GONE
+        screenshotLabel?.visibility = if (showScreenshot && showNames) View.VISIBLE else View.GONE
+
+        for (i in 0 until binding.layoutPowerTools.childCount) {
+            val child = binding.layoutPowerTools.getChildAt(i)
+            if (child is TextView) child.visibility = if (showNames) View.VISIBLE else View.GONE
+        }
+        for (i in 0 until binding.layoutVolumeTools.childCount) {
+            val child = binding.layoutVolumeTools.getChildAt(i)
+            if (child is TextView) child.visibility = if (showNames) View.VISIBLE else View.GONE
+        }
+        for (i in 0 until binding.layoutBrightnessTools.childCount) {
+            val child = binding.layoutBrightnessTools.getChildAt(i)
+            if (child is TextView) child.visibility = if (showNames) View.VISIBLE else View.GONE
+        }
 
         if (panelPrefs.hideBackground) {
             binding.panelCard.background = null
         } else {
             val theme = panelPrefs.uiTheme
+            val customBg = try { Color.parseColor(panelPrefs.panelBackgroundColor) } catch (e: Exception) { Color.parseColor("#E61A1C1E") }
+            val customAccent = try { Color.parseColor(panelPrefs.accentColor) } catch (e: Exception) { Color.parseColor("#4A9EFF") }
+            val hasCustomAccent = panelPrefs.useCustomAccent || theme == PanelPreferences.THEME_RICH
+            val hasCustomBg = panelPrefs.useCustomPanelBg
             
-            // Revert to original dark-centric colors for floating panel
-            val bgColor = when (theme) {
-                PanelPreferences.THEME_ORIGIN -> Color.parseColor("#1F1F1F")
-                PanelPreferences.THEME_HYPEROS -> Color.parseColor("#E6252525")
-                else -> try { Color.parseColor(panelPrefs.panelBackgroundColor) } catch (e: Exception) { Color.parseColor("#E61A1C1E") }
+            // Revert to original dark-centric colors for floating panel unless customized
+            val bgColor = if (hasCustomBg) {
+                customBg
+            } else {
+                when (theme) {
+                    PanelPreferences.THEME_ORIGIN -> Color.parseColor("#1F1F1F")
+                    PanelPreferences.THEME_HYPEROS -> Color.parseColor("#E6252525")
+                    PanelPreferences.THEME_REALME -> Color.parseColor("#333333")
+                    else -> Color.parseColor(PanelPreferences.DEFAULT_PANEL_BG)
+                }
             }
             
             val radius = context.dpToPx(if (theme == PanelPreferences.THEME_HYPEROS) 16 else panelPrefs.panelCornerRadius).toFloat()
@@ -587,31 +626,34 @@ class SidePanelView @JvmOverloads constructor(
                 setColor(bgColor)
                 cornerRadius = radius
                 
-                if (theme == PanelPreferences.THEME_HYPEROS) {
+                if (hasCustomAccent) {
+                    val strokeWidth = context.dpToPx(if (theme == PanelPreferences.THEME_RICH) 2 else 1)
+                    setStroke(strokeWidth, customAccent)
+                } else if (theme == PanelPreferences.THEME_HYPEROS) {
                     setStroke(context.dpToPx(1), Color.parseColor("#4DFFFFFF"))
-                } else if (theme == PanelPreferences.THEME_RICH) {
-                    val accent = try { Color.parseColor(panelPrefs.accentColor) } catch (e: Exception) { Color.parseColor("#4A9EFF") }
-                    setStroke(context.dpToPx(2), accent)
                 } else if (theme == PanelPreferences.THEME_REALME) {
-                    val color1 = Color.parseColor("#333333")
-                    val color2 = Color.parseColor("#1A1A1A")
-                    colors = intArrayOf(color1, color2)
-                    orientation = GradientDrawable.Orientation.TOP_BOTTOM
+                    if (!hasCustomBg) {
+                        val color1 = Color.parseColor("#333333")
+                        val color2 = Color.parseColor("#1A1A1A")
+                        colors = intArrayOf(color1, color2)
+                        orientation = GradientDrawable.Orientation.TOP_BOTTOM
+                    }
                     setStroke(context.dpToPx(1), Color.parseColor("#33FFFFFF"))
                 }
             }
             binding.panelCard.background = shape
             
-            // Force white/light icons and text for dark floating panel
+            // Accent color for interactive control buttons if custom accent is enabled
+            val controlTint = if (hasCustomAccent) ColorStateList.valueOf(customAccent) else ColorStateList.valueOf(Color.WHITE)
             val iconColorList = ColorStateList.valueOf(Color.WHITE)
-            binding.btnClose.imageTintList = iconColorList
+            binding.btnClose.imageTintList = controlTint
             binding.btnScreenshot.imageTintList = iconColorList
             binding.btnVolumeUp.imageTintList = iconColorList
             binding.btnVolumeDown.imageTintList = iconColorList
             binding.btnBrightnessUp.imageTintList = iconColorList
             binding.btnBrightnessDown.imageTintList = iconColorList
-            binding.btnReboot.imageTintList = iconColorList
-            binding.btnBack.imageTintList = iconColorList
+            binding.btnReboot.imageTintList = controlTint
+            binding.btnBack.imageTintList = controlTint
             
             binding.tvRamUsage.setTextColor(Color.WHITE)
             binding.tvBatTemp.setTextColor(Color.WHITE)

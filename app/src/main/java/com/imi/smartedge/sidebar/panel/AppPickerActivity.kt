@@ -29,6 +29,10 @@ import kotlinx.coroutines.withContext
  */
 class AppPickerActivity : AppCompatActivity() {
 
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(LocaleHelper.onAttach(newBase))
+    }
+
     private lateinit var binding: ActivityAppPickerM3Binding
     private lateinit var panelPrefs: PanelPreferences
     private lateinit var pickerAdapter: AppPickerAdapter
@@ -42,10 +46,7 @@ class AppPickerActivity : AppCompatActivity() {
         panelPrefs = PanelPreferences(this)
 
         // Setup toolbar
-        supportActionBar?.apply {
-            title = getString(R.string.app_picker_title)
-            setDisplayHomeAsUpEnabled(true)
-        }
+        binding.toolbar.setNavigationOnClickListener { finish() }
 
         pickerAdapter = AppPickerAdapter { app, isChecked ->
             if (isChecked) panelPrefs.addApp(app.identifier)

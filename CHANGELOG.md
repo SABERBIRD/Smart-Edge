@@ -6,7 +6,66 @@
 
 ---
 
-### v1.3.6 (Latest)
+### v1.3.9 (Latest)
+- **feat(appearance)**: Added customizable column layout for All Apps Drawer with 3 Columns set as default.
+- **feat(drawer)**: Added Recommended section in All Apps drawer showing 6 most used / recently opened apps with real-time dynamic refresh.
+- **feat(search)**: Modernized drawer search bar with frosted capsule glass styling, crisp vector icon, and quick clear button.
+- **feat(appearance)**: Added "Show Recommended Apps" toggle setting in Appearance settings.
+- **fix(drawer)**: Responsive dynamic drawer sizing preventing panel overflow and screen edge clipping.
+- **feat(interaction)**: Added reset-to-default button for Picker Gap (Spacing) slider.
+- **fix(sidebar)**: Resolved drag & reorder lock — apps in the sidebar can now always be freely long-pressed and dragged into custom positions.
+- **perf(gestures)**: Instantaneous triple-tap trigger response — fires immediately on the 3rd touch event without waiting for the tap timeout window.
+- **feat(gestures)**: Added system media controls (`Media: Play / Pause`, `Media: Next Track`, `Media: Previous Track`) and Do Not Disturb (`DND Toggle`) to gesture options.
+- **feat(haptics)**: Added selectable multi-tier haptic feedback intensity: `Light (Tick)`, `Medium (Click)`, and `Strong (Heavy Click)` using modern `VibrationEffect.createPredefined()`.
+- **feat(handle)**: Added customizable Pill Styles in Handle Settings: `[Modern Rounded (Default) | Curved Arc]` with smooth `Canvas.drawArc()` curve geometry.
+- **feat(handle)**: Added "Auto Fade When Idle" option to dim the handle to 20% opacity after 2.5s of inactivity.
+- **feat(handle)**: Added distance-proportional snap animation with Material standard easing (`PathInterpolator(0.4f, 0f, 0.2f, 1f)`) for natural drag repositioning.
+- **fix(handle)**: Added normalized Y-fraction orientation position memory — handle automatically retains its relative vertical screen position across portrait and landscape rotations.
+- **perf(overlay)**: Instant touch pass-through (`FLAG_NOT_TOUCHABLE`) when closing the panel — touches pass immediately to underlying apps before the spring animation completes.
+- **fix(handle)**: Fixed handle intercepting background touches and animating scale on touch down when all tap & long-press gestures are disabled (#91).
+- **feat(appearance)**: Added independent customization toggles for custom Accent and Panel Background colors, including full custom color support on OriginOS.
+- **feat(localization)**: Added complete Bengali (বাংলা) and Hindi (हिंदी) language localization with updated in-app language picker.
+- **fix(animation)**: Corrected close animation slide-out direction when the sidebar is positioned on the left edge (#89).
+- **ci(release)**: Cleaned release workflow to upload exclusively the version-named APK (`Smart-Edge-v*.apk`).
+
+---
+
+### v1.3.8
+- **feat(appearance)**: Added independent "Show App Names" toggles for both Sidebar and App Drawer, allowing clean icon-only displays on tablets and compact setups.
+- **feat(search)**: Completely overhauled Settings Search with 65 indexed features covering all settings categories, permissions, and tools.
+- **feat(ui)**: Modernized search results with Material 3 elevated cards, dynamic category pills, instant clear button, and animated empty state.
+- **feat(animation)**: Added tactile micro-scale pulse and smooth fade transitions when tapping search results.
+- **fix(search)**: Fixed search deep-link scrolling position using `scrollToTargetView` — settings now scroll smoothly with comfortable framing and no header clipping.
+- **refactor(permissions)**: Redesigned the System Permissions dashboard with compact Material 3 cards, clean status badges, and simplified diagnostics.
+- **fix(ui)**: Restored centered toolbar title and back navigation in SettingsMainActivity.
+- **fix(apps)**: Fixed crash when searching and removing apps in Manage Apps (#88).
+- **feat(localization)**: 100% synchronized localization strings across English, Spanish, and Ukrainian.
+
+---
+
+### v1.3.7
+- **feat(interaction)**: Added Dual Edge Trigger Handles (#83) — configure Left, Right, or Both screen edges with independent side-docking and slide animations.
+- **feat(sidebar)**: Added Auto-Close Sidebar Timer (#66) with configurable timeouts (3s, 5s, 10s, 15s) and active touch-reset.
+- **feat(sidebar)**: Added setting to hide the bottom chevron/arrow close button (#70).
+- **feat(sidebar)**: Added direct app unpin/remove confirmation dialog (#37) in edit mode and on long-press (when Drag-to-Split is disabled).
+- **feat(diagnostics)**: Added built-in Crash & Diagnostic Logger (#74) in Miscellaneous settings with one-click copy and clear.
+- **feat(ui)**: Added Android 13+ Material You themed monochrome launcher icon support (#27).
+- **perf(memory)**: Added aggressive system memory trimming (`onTrimMemory`) to release Glide resources and icon caches under memory pressure.
+- **fix(ui)**: Resolved custom accent and background colors not applying on HyperOS, Realme UI, and OriginOS devices (#84).
+- **fix(ui)**: Resolved glassmorphic blur appearing only upon closing — blur now renders immediately upon panel open (#82).
+- **fix(picker)**: Fixed search tap collapsing panel on keyboard/IME appearance (#78).
+- **fix(picker)**: Fixed App Picker requiring two outside clicks to dismiss — now dismisses both keyboard and panel in a single tap (#79).
+- **feat(picker)**: Pressing Enter/Search on keyboard now automatically launches the top matched app (#75).
+- **fix(tools)**: Fixed Tools folder button persisting in sidebar when disabled in settings (#86, #69).
+- **fix(gestures)**: Fixed single-tap on pill handle causing size shrink/unresponsiveness (#65).
+- **fix(sidebar)**: Fixed 'Show only on home screen' not working on third-party launchers (#63).
+- **fix(shortcuts)**: Fixed Power Menu shortcut triggering lock screen or crash on modern Android (#62).
+- **fix(gestures)**: Fixed crash on landscape rotation by clamping edge handle offset bounds (thanks @spectra00, #72).
+- **feat(localization)**: Added complete Ukrainian localization (thanks @SABERBIRD, #80) and in-app language picker in Miscellaneous settings.
+
+---
+
+### v1.3.6
 - **feat(interaction)**: Reorganized Interaction settings dashboard into logical, consolidated groups (Main Trigger, Specialized Interaction, Panel Experience, Multitasking, Shortcuts, Advanced, System).
 - **feat(interaction)**: Restored missing Panel Experience features (Landscape, Notification Apps, Scroll Memory, Keyboard) and System & Behavior features (Auto-start, Debug Logs, Animation Feel, Picker Gap).
 - **feat(shortcuts)**: Restored Desktop Shortcuts feature to pin a Toggle Sidebar shortcut.

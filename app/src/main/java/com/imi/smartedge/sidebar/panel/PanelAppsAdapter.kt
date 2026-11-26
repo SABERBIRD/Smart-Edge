@@ -7,13 +7,16 @@ import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.ImageView
 import android.widget.TextView
+import androidx.appcompat.view.ContextThemeWrapper
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.Glide
 import com.bumptech.glide.load.engine.DiskCacheStrategy
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 
 class PanelAppsAdapter(
     private val context: Context,
@@ -25,7 +28,8 @@ class PanelAppsAdapter(
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
     private val panelPrefs = PanelPreferences(context)
-    private var showAddButton: Boolean = false
+    var showAddButton: Boolean = false
+        private set
     var isEditMode: Boolean = false // Expose to SidePanelView for ItemTouchHelper
     private var currentColumns: Int = 1
     private var forceFreeform: Boolean = false
@@ -212,10 +216,16 @@ class PanelAppsAdapter(
                 IconShapeHelper.applyShape(holder.ivIcon, panelPrefs.iconShape)
             }
                 
-            holder.tvName.text = app.appName
+            if (panelPrefs.showAppNames) {
+                holder.tvName.visibility = View.VISIBLE
+                holder.tvName.text = app.appName
+            } else {
+                holder.tvName.visibility = View.GONE
+            }
+            holder.itemView.contentDescription = app.appName
 
             if (app.identifier == highlightIdentifier) {
-                SpringAnimator.scalePulse(holder.itemView)
+                SpringAnimator.gentleHighlight(holder.itemView)
                 highlightIdentifier = null
             }
 
@@ -224,6 +234,11 @@ class PanelAppsAdapter(
                     holder.itemView.performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK)
                 }
                 SpringAnimator.scalePulse(holder.itemView)
+
+                if (isEditMode && app.type != AppInfo.Type.TOOL) {
+                    showRemoveConfirmationDialog(app, holder.bindingAdapterPosition)
+                    return@setOnClickListener
+                }
 
                 if (app.type == AppInfo.Type.FOLDER) {
                     onFolderClick(app.identifier)
@@ -271,6 +286,9 @@ class PanelAppsAdapter(
                                                (app.packageName == "smartedge.shortcut.one_hand" || 
                                                 app.packageName == "smartedge.shortcut.reboot")
                     
+                    if (app.type == AppInfo.Type.APP) {
+                        panelPrefs.recordAppLaunch(app.packageName)
+                    }
                     if (shouldFreeform && context.isFreeformEnabled() && app.type != AppInfo.Type.SHORTCUT) {
                         launchFreeform(launchIntent)
                     } else {
@@ -291,12 +309,16 @@ class PanelAppsAdapter(
 
             holder.itemView.setOnLongClickListener {
                 if (isEditMode) {
-                    return@setOnLongClickListener false // Let ItemTouchHelper handle it
+                    return@setOnLongClickListener false // Let ItemTouchHelper handle dragging
                 }
 
                 if (!panelPrefs.dragToSplit) {
-                    // Do nothing if drag-to-split is disabled and we're not in edit mode
-                    return@setOnLongClickListener true
+                    // Enter re-order edit mode on long press so user can freely drag & sort
+                    isEditMode = true
+                    if (panelPrefs.hapticEnabled) {
+                        holder.itemView.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                    }
+                    return@setOnLongClickListener false
                 }
 
                 // Drag to Split Logic
@@ -324,18 +346,28 @@ class PanelAppsAdapter(
                 holder.ivAdd.layoutParams = lp
             }
 
-            // Revert back to original dark-centric tints for the add button
+            // Revert back to original dark-centric tints for the add button, with custom accent support
             val bgTint = android.graphics.Color.parseColor("#4DFFFFFF")
-            val iconTint = android.graphics.Color.WHITE
+            val iconTint = if (panelPrefs.useCustomAccent) {
+                try { android.graphics.Color.parseColor(panelPrefs.accentColor) } catch (e: Exception) { android.graphics.Color.WHITE }
+            } else {
+                android.graphics.Color.WHITE
+            }
             
             holder.ivAdd.backgroundTintList = android.content.res.ColorStateList.valueOf(bgTint)
             holder.ivAdd.imageTintList = android.content.res.ColorStateList.valueOf(iconTint)
 
             val tvEdit = holder.itemView.findViewById<TextView>(R.id.tvEdit)
             if (tvEdit != null) {
-                tvEdit.setTextColor(android.graphics.Color.WHITE)
-                tvEdit.textSize = 11f * scale
+                if (panelPrefs.showAppNames) {
+                    tvEdit.visibility = View.VISIBLE
+                    tvEdit.setTextColor(android.graphics.Color.WHITE)
+                    tvEdit.textSize = 11f * scale
+                } else {
+                    tvEdit.visibility = View.GONE
+                }
             }
+            holder.itemView.contentDescription = context.getString(R.string.picker_btn_edit)
 
             holder.itemView.animate().cancel()
             holder.itemView.alpha = 1f
@@ -354,10 +386,34 @@ class PanelAppsAdapter(
 
     @android.annotation.SuppressLint("BlockedPrivateApi")
     private fun launchFreeform(intent: Intent) {
-        intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+        val pkg = intent.`package` ?: return
+        
+        // Use Shell Launch engine if enabled and possible
+        if (panelPrefs.useShellForFreeform && AutomationManager.isAutomationPossible()) {
+            val launched = AutomationManager.launchApp(context, pkg, panelPrefs.freeformWindowingModeInt)
+            if (launched) {
+                Log.d("PanelAppsAdapter", "Shell launch success: $pkg")
+                return
+            }
+            Log.w("PanelAppsAdapter", "Shell launch failed, falling back to standard launch")
+        }
+
+        intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        
+        // Some OEMs (like Vivo) glitch if MULTIPLE_TASK is used with their native modes
+        if (panelPrefs.freeformWindowingModeInt == 5) {
+            intent.addFlags(android.content.Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+        }
+        
         // Add intent extras that some OEMs/ROMs respect for freeform launching
-        intent.putExtra("android.intent.extra.WINDOWING_MODE", 5)
-        intent.putExtra("android.intent.extra.LAUNCH_WINDOWING_MODE", 5)
+        intent.putExtra("android.intent.extra.WINDOWING_MODE", panelPrefs.freeformWindowingModeInt)
+        intent.putExtra("android.intent.extra.LAUNCH_WINDOWING_MODE", panelPrefs.freeformWindowingModeInt)
+        
+        // Vivo/OriginOS specific extras
+        if (panelPrefs.freeformWindowingModeInt == 106) {
+            intent.putExtra("vivo_small_window", true)
+            intent.putExtra("is_vivo_freeform", true)
+        }
         
         try {
             val options = android.app.ActivityOptions.makeBasic()
@@ -366,7 +422,7 @@ class PanelAppsAdapter(
             val h = displayMetrics.heightPixels
             val prefersLandscape = detectLandscapeOrientation(intent.`package`, intent)
 
-            val bounds: Rect = when (panelPrefs.freeformWindowMode) {
+            val bounds: Rect? = when (panelPrefs.freeformWindowMode) {
                 PanelPreferences.FREEFORM_MODE_PORTRAIT -> {
                     val left = w / 3
                     val top = h / 15
@@ -381,24 +437,30 @@ class PanelAppsAdapter(
                     Rect(left, top, left + winW, top + winH)
                 }
                 else -> {
+                    // Use a slightly smaller centered Rect for custom modes (0.7 instead of 0.8)
+                    // This helps the OEM engine snap it correctly.
+                    val factor = if (panelPrefs.freeformWindowingModeInt == 5) 0.8 else 0.7
+                    
                     if (prefersLandscape) {
                         // 16:9 wide aspect for games/landscape apps
-                        val targetW = if (w > h) (w * 0.80).toInt() else (w * 0.90).toInt()
-                        val targetH = (targetW / 1.77).toInt().coerceAtMost((h * 0.85).toInt())
+                        val targetW = if (w > h) (w * factor).toInt() else (w * (factor + 0.1)).toInt()
+                        val targetH = (targetW / 1.77).toInt().coerceAtMost((h * (factor + 0.05)).toInt())
                         val left = (w - targetW) / 2
                         val top = (h - targetH) / 2
                         Rect(left, top, left + targetW, top + targetH)
                     } else {
                         // 9:16 portrait aspect for normal apps (fixed for landscape host)
-                        val targetH = (h * 0.85).toInt()
-                        val targetW = (targetH * 9 / 16).toInt().coerceAtMost((w * 0.85).toInt())
+                        val targetH = (h * (factor + 0.05)).toInt()
+                        val targetW = (targetH * 9 / 16).toInt().coerceAtMost((w * factor).toInt())
                         val left = (w - targetW) / 2
                         val top = (h - targetH) / 2
                         Rect(left, top, left + targetW, top + targetH)
                     }
                 }
             }
-            options.launchBounds = bounds
+            if (bounds != null) {
+                options.launchBounds = bounds
+            }
             Log.d("PanelAppsAdapter", "Launching Freeform: pkg=${intent.`package`}, bounds=$bounds")
 
             // Use HiddenApiBypass instead of direct reflection to avoid F-Droid lint errors
@@ -408,9 +470,9 @@ class PanelAppsAdapter(
                         android.app.ActivityOptions::class.java,
                         options,
                         "setLaunchWindowingMode",
-                        5
+                        panelPrefs.freeformWindowingModeInt
                     )
-                    Log.d("PanelAppsAdapter", "HiddenApiBypass: setLaunchWindowingMode(5) success")
+                    Log.d("PanelAppsAdapter", "HiddenApiBypass: setLaunchWindowingMode(${panelPrefs.freeformWindowingModeInt}) success")
                 }
             } catch (e: Exception) {
                 Log.e("PanelAppsAdapter", "HiddenApiBypass fail: ${e.message}")
@@ -437,6 +499,44 @@ class PanelAppsAdapter(
             }
         } catch (e: Exception) {
             false
+        }
+    }
+
+    private fun showRemoveConfirmationDialog(app: AppInfo, position: Int) {
+        try {
+            val themedContext = ContextThemeWrapper(context, R.style.Theme_SidePanel_M3)
+            val dialog = MaterialAlertDialogBuilder(themedContext)
+                .setTitle(app.appName)
+                .setMessage(R.string.dialog_remove_app_msg)
+                .setPositiveButton(R.string.btn_remove) { _, _ ->
+                    performRemoveApp(app, position)
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .create()
+
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                dialog.window?.setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+            } else {
+                @Suppress("DEPRECATION")
+                dialog.window?.setType(WindowManager.LayoutParams.TYPE_SYSTEM_ALERT)
+            }
+            dialog.show()
+        } catch (e: Exception) {
+            e.printStackTrace()
+            performRemoveApp(app, position)
+        }
+    }
+
+    private fun performRemoveApp(app: AppInfo, position: Int) {
+        onRemove(app)
+        val pos = if (position != RecyclerView.NO_POSITION && position < mutableApps.size && mutableApps[position].identifier == app.identifier) {
+            position
+        } else {
+            mutableApps.indexOfFirst { it.identifier == app.identifier }
+        }
+        if (pos != RecyclerView.NO_POSITION && pos < mutableApps.size) {
+            mutableApps.removeAt(pos)
+            notifyItemRemoved(pos)
         }
     }
 }

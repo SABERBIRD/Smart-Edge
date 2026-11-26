@@ -47,13 +47,7 @@ class InteractionSettingsActivity : AppCompatActivity() {
         val viewId = resources.getIdentifier(targetId, "id", packageName)
         if (viewId != 0) {
             val targetView = findViewById<View>(viewId)
-            targetView?.post {
-                val rect = android.graphics.Rect()
-                targetView.getDrawingRect(rect)
-                binding.root.offsetDescendantRectToMyCoords(targetView, rect)
-                binding.interactionScrollView.smoothScrollTo(0, rect.top - 200)
-                targetView.highlightView()
-            }
+            targetView?.let { binding.interactionScrollView.scrollToTargetView(it) }
         }
     }
 
@@ -61,10 +55,19 @@ class InteractionSettingsActivity : AppCompatActivity() {
         updateSecureSettingsUI()
         
         // 1. MAIN TRIGGER & GESTURES
-        if (panelPrefs.panelSide == PanelPreferences.SIDE_LEFT) {
-            binding.togglePanelSide.check(R.id.btnSideLeft)
-        } else {
-            binding.togglePanelSide.check(R.id.btnSideRight)
+        when (panelPrefs.panelSide) {
+            PanelPreferences.SIDE_LEFT -> {
+                binding.togglePanelSide.check(R.id.btnSideLeft)
+                binding.togglePanelSide.uncheck(R.id.btnSideRight)
+            }
+            PanelPreferences.SIDE_BOTH -> {
+                binding.togglePanelSide.check(R.id.btnSideLeft)
+                binding.togglePanelSide.check(R.id.btnSideRight)
+            }
+            else -> {
+                binding.togglePanelSide.check(R.id.btnSideRight)
+                binding.togglePanelSide.uncheck(R.id.btnSideLeft)
+            }
         }
 
         binding.featureGestures.isChecked = panelPrefs.gesturesEnabled
@@ -76,6 +79,12 @@ class InteractionSettingsActivity : AppCompatActivity() {
         
         binding.tvTapGesturesValue.text = getString(R.string.tap_gestures_summary, actionLabel(panelPrefs.tapAction), actionLabel(panelPrefs.doubleTapAction), actionLabel(panelPrefs.tripleTapAction), actionLabel(panelPrefs.longPressAction))
         binding.featureHaptic.isChecked = panelPrefs.hapticEnabled
+        binding.layoutHapticIntensity.visibility = if (panelPrefs.hapticEnabled) View.VISIBLE else View.GONE
+        binding.tvHapticIntensityValue.text = when (panelPrefs.hapticIntensity) {
+            PanelPreferences.HAPTIC_LIGHT -> "Light (Tick)"
+            PanelPreferences.HAPTIC_STRONG -> "Strong (Heavy Click)"
+            else -> "Medium (Click)"
+        }
 
         // 2. SPECIALIZED INTERACTION
         binding.featureSlideBrightness.isChecked = panelPrefs.slideBrightnessEnabled
@@ -98,6 +107,11 @@ class InteractionSettingsActivity : AppCompatActivity() {
         binding.featureDragSplit.isChecked = panelPrefs.dragToSplit
         binding.featureFreeform.isChecked = panelPrefs.freeformEnabled
         binding.layoutFreeformSize.visibility = if (panelPrefs.freeformEnabled) View.VISIBLE else View.GONE
+        binding.layoutCustomWindowingMode.visibility = if (panelPrefs.freeformEnabled) View.VISIBLE else View.GONE
+        binding.layoutFreeformUseShell.visibility = if (panelPrefs.freeformEnabled) View.VISIBLE else View.GONE
+        
+        binding.featureFreeformUseShell.isChecked = panelPrefs.useShellForFreeform
+        
         val sizeModeStr = when(panelPrefs.freeformWindowMode) {
             PanelPreferences.FREEFORM_MODE_STANDARD -> "Standard (80%)"
             PanelPreferences.FREEFORM_MODE_PORTRAIT -> "Portrait (Narrow)"
@@ -106,6 +120,7 @@ class InteractionSettingsActivity : AppCompatActivity() {
             else -> "Standard (80%)"
         }
         binding.tvFreeformSizeValue.text = sizeModeStr
+        binding.tvCustomWindowingModeValue.text = "${panelPrefs.freeformWindowingModeInt} ${if (panelPrefs.freeformWindowingModeInt == 5) "(Standard)" else ""}"
 
         // 5. SHORTCUTS & AUTOMATION
         binding.featureAutomationGestures.isChecked = panelPrefs.useAutomationForGestures
@@ -147,10 +162,21 @@ class InteractionSettingsActivity : AppCompatActivity() {
     }
 
     private fun setupListeners() {
-        binding.togglePanelSide.addOnButtonCheckedListener { _, checkedId, isChecked ->
-            if (isChecked) {
-                panelPrefs.panelSide = if (checkedId == R.id.btnSideLeft)
-                    PanelPreferences.SIDE_LEFT else PanelPreferences.SIDE_RIGHT
+        binding.togglePanelSide.addOnButtonCheckedListener { group, _, _ ->
+            val checkedIds = group.checkedButtonIds
+            val hasLeft = checkedIds.contains(R.id.btnSideLeft)
+            val hasRight = checkedIds.contains(R.id.btnSideRight)
+            if (!hasLeft && !hasRight) {
+                group.check(if (panelPrefs.panelSide == PanelPreferences.SIDE_LEFT) R.id.btnSideLeft else R.id.btnSideRight)
+                return@addOnButtonCheckedListener
+            }
+            val newSide = when {
+                hasLeft && hasRight -> PanelPreferences.SIDE_BOTH
+                hasLeft -> PanelPreferences.SIDE_LEFT
+                else -> PanelPreferences.SIDE_RIGHT
+            }
+            if (panelPrefs.panelSide != newSide) {
+                panelPrefs.panelSide = newSide
                 applyOnly()
             }
         }
@@ -249,6 +275,25 @@ class InteractionSettingsActivity : AppCompatActivity() {
 
         binding.featureHaptic.setOnCheckedChangeListener { _, isChecked ->
             panelPrefs.hapticEnabled = isChecked
+            binding.layoutHapticIntensity.visibility = if (isChecked) View.VISIBLE else View.GONE
+            if (isChecked) ActionDispatcher.vibrateHaptic(this, panelPrefs)
+        }
+
+        binding.featureHapticIntensity.setOnClickListener {
+            val options = arrayOf("Light (Tick)", "Medium (Click)", "Strong (Heavy Click)")
+            val values = intArrayOf(PanelPreferences.HAPTIC_LIGHT, PanelPreferences.HAPTIC_MEDIUM, PanelPreferences.HAPTIC_STRONG)
+            val selectedIndex = values.indexOf(panelPrefs.hapticIntensity).coerceAtLeast(0)
+
+            com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+                .setTitle("Haptic Intensity")
+                .setSingleChoiceItems(options, selectedIndex) { dialog, which ->
+                    panelPrefs.hapticIntensity = values[which]
+                    binding.tvHapticIntensityValue.text = options[which]
+                    ActionDispatcher.vibrateHaptic(this, panelPrefs)
+                    dialog.dismiss()
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
         }
 
         // Panel Experience Listeners
@@ -283,13 +328,13 @@ class InteractionSettingsActivity : AppCompatActivity() {
         }
 
         binding.featureAnimFeel.setOnClickListener {
-            val options = arrayOf("Calm (Slow)", "Balanced (Default)", "Snappy", "Instant", "Disabled")
+            val options = arrayOf(getString(R.string.anim_calm), getString(R.string.anim_balanced), getString(R.string.anim_feel_snappy), getString(R.string.anim_instant), getString(R.string.anim_disabled))
             val values = intArrayOf(200, 400, 700, 1000, 0)
             var selectedIndex = values.indexOf(panelPrefs.animSpeed)
             if (selectedIndex == -1) selectedIndex = 1
 
             com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
-                .setTitle("Animation Feel")
+                .setTitle(R.string.feature_anim_feel_label)
                 .setSingleChoiceItems(options, selectedIndex) { dialog, which ->
                     panelPrefs.animSpeed = values[which]
                     binding.tvAnimFeelValue.text = options[which]
@@ -313,6 +358,14 @@ class InteractionSettingsActivity : AppCompatActivity() {
                 applyOnly()
             }
         })
+
+        binding.btnResetPickerGap.setOnClickListener {
+            val default = PanelPreferences.DEFAULT_PICKER_GAP
+            panelPrefs.pickerGap = default
+            binding.sbPickerGap.value = default.toFloat()
+            binding.tvPickerGapValue.text = "${default}dp"
+            applyOnly()
+        }
 
         binding.featureSlideBrightness.setOnCheckedChangeListener { _, isChecked ->
             panelPrefs.slideBrightnessEnabled = isChecked
@@ -358,20 +411,78 @@ class InteractionSettingsActivity : AppCompatActivity() {
         freeformSwitch?.setOnCheckedChangeListener { _, isChecked ->
             panelPrefs.freeformEnabled = isChecked
             freeformSizeLayout?.visibility = if (isChecked) View.VISIBLE else View.GONE
+            binding.layoutCustomWindowingMode.visibility = if (isChecked) View.VISIBLE else View.GONE
+            binding.layoutFreeformUseShell.visibility = if (isChecked) View.VISIBLE else View.GONE
+            applyOnly()
+        }
+
+        binding.layoutFreeformUseShell.setOnClickListener {
+            if (!AutomationManager.isAutomationPossible()) {
+                com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+                    .setTitle(R.string.dialog_permission_required)
+                    .setMessage(R.string.dialog_native_shell_desc)
+                    .setPositiveButton(android.R.string.ok, null)
+                    .show()
+                return@setOnClickListener
+            }
+            val newState = !binding.featureFreeformUseShell.isChecked
+            binding.featureFreeformUseShell.isChecked = newState
+            panelPrefs.useShellForFreeform = newState
             applyOnly()
         }
 
         freeformSizeLayout?.setOnClickListener {
-            val options = arrayOf("Standard (80%)", "Portrait (Narrow)", "Maximized")
+            val options = arrayOf(getString(R.string.freeform_size_standard), getString(R.string.freeform_size_portrait), getString(R.string.freeform_size_maximized))
             val values = arrayOf(PanelPreferences.FREEFORM_MODE_STANDARD, PanelPreferences.FREEFORM_MODE_PORTRAIT, PanelPreferences.FREEFORM_MODE_MAXIMIZED)
             val currentIdx = values.indexOf(panelPrefs.freeformWindowMode).coerceAtLeast(0)
 
             com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
-                .setTitle("Freeform Window Size")
+                .setTitle(R.string.dialog_freeform_window_size)
                 .setSingleChoiceItems(options, currentIdx) { dialog, which ->
                     panelPrefs.freeformWindowMode = values[which]
                     tvFreeformSizeValue?.text = options[which]
                     dialog.dismiss()
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+        }
+
+        binding.layoutCustomWindowingMode.setOnClickListener {
+            val input = com.google.android.material.textfield.TextInputEditText(this).apply {
+                inputType = android.text.InputType.TYPE_CLASS_NUMBER
+                setText(panelPrefs.freeformWindowingModeInt.toString())
+                setSelection(text?.length ?: 0)
+            }
+            val inputLayout = com.google.android.material.textfield.TextInputLayout(this).apply {
+                boxBackgroundMode = com.google.android.material.textfield.TextInputLayout.BOX_BACKGROUND_OUTLINE
+                setBoxCornerRadii(12f, 12f, 12f, 12f)
+                hint = "Enter Windowing Mode ID"
+                addView(input)
+            }
+            
+            val hintText = android.widget.TextView(this).apply {
+                text = "Common OEM Windowing IDs:\n• Nothing OS: 102\n• Xiaomi / HyperOS: 12\n• iQOO / OriginOS / Vivo: 100\n• Realme / Oppo / OnePlus: 100\n• AOSP Default: 5"
+                textSize = 12f
+                alpha = 0.7f
+                setPadding(0, (12 * resources.displayMetrics.density).toInt(), 0, 0)
+            }
+
+            val container = android.widget.LinearLayout(this).apply {
+                orientation = android.widget.LinearLayout.VERTICAL
+                val pad = (24 * resources.displayMetrics.density).toInt()
+                setPadding(pad, pad/2, pad, pad/2)
+                addView(inputLayout)
+                addView(hintText)
+            }
+
+            com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.dialog_custom_windowing_mode)
+                .setView(container)
+                .setPositiveButton(R.string.btn_save) { _, _ ->
+                    val newVal = input.text.toString().toIntOrNull() ?: 5
+                    panelPrefs.freeformWindowingModeInt = newVal
+                    binding.tvCustomWindowingModeValue.text = "$newVal ${if (newVal == 5) "(Standard)" else ""}"
+                    applyOnly()
                 }
                 .setNegativeButton(android.R.string.cancel, null)
                 .show()
@@ -612,7 +723,11 @@ class InteractionSettingsActivity : AppCompatActivity() {
             getString(R.string.action_camera),
             getString(R.string.action_rotation),
             getString(R.string.action_fav_app),
-            getString(R.string.action_move_handle)
+            getString(R.string.action_move_handle),
+            "Media: Play / Pause",
+            "Media: Next Track",
+            "Media: Previous Track",
+            "Do Not Disturb (DND) Toggle"
         )
         val values = intArrayOf(
             PanelPreferences.ACTION_NONE,
@@ -630,7 +745,11 @@ class InteractionSettingsActivity : AppCompatActivity() {
             PanelPreferences.ACTION_CAMERA,
             PanelPreferences.ACTION_AUTO_ROTATION,
             PanelPreferences.ACTION_OPEN_FAVORITE_APP,
-            PanelPreferences.ACTION_MOVE_HANDLE
+            PanelPreferences.ACTION_MOVE_HANDLE,
+            PanelPreferences.ACTION_MEDIA_PLAY_PAUSE,
+            PanelPreferences.ACTION_MEDIA_NEXT,
+            PanelPreferences.ACTION_MEDIA_PREV,
+            PanelPreferences.ACTION_DND_TOGGLE
         )
         val selectedIndex = values.indexOf(current).coerceAtLeast(0)
 
@@ -673,6 +792,10 @@ class InteractionSettingsActivity : AppCompatActivity() {
         PanelPreferences.ACTION_AUTO_ROTATION -> getString(R.string.action_rotation)
         PanelPreferences.ACTION_OPEN_FAVORITE_APP -> "Fav: ${panelPrefs.favoriteAppPackage.substringAfterLast(".").take(10)}"
         PanelPreferences.ACTION_MOVE_HANDLE -> getString(R.string.action_move_handle)
+        PanelPreferences.ACTION_MEDIA_PLAY_PAUSE -> "Media: Play / Pause"
+        PanelPreferences.ACTION_MEDIA_NEXT -> "Media: Next Track"
+        PanelPreferences.ACTION_MEDIA_PREV -> "Media: Previous Track"
+        PanelPreferences.ACTION_DND_TOGGLE -> "Do Not Disturb (DND)"
         else -> getString(R.string.action_none)
     }
 }
