@@ -44,6 +44,11 @@ class GridPlacement(val columns: Int, val rows: Int) {
         return result
     }
 
-    fun solve(snapshot: List<GridItem>, moving: String, target: Cell): Map<String, Cell>? =
-        place(snapshot, moving, target).takeIf { it.size == snapshot.size && it[moving] == target }
+    fun solve(
+        snapshot: List<GridItem>,
+        moving: String,
+        target: Cell,
+        visibleKeys: Set<String> = snapshot.mapTo(mutableSetOf()) { it.key },
+    ): Map<String, Cell>? =
+        place(snapshot, moving, target).takeIf { it[moving] == target && it.keys.containsAll(visibleKeys) }
 }

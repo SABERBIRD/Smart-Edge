@@ -99,11 +99,12 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
         }
         positions =
             if (folder) available.associate { it.key to it.home } else store.grid.place(available)
-        items = available.filter { it.key in positions }
+        items = available
         val previous = views.toMap()
         views.clear()
         removeAllViews()
         for (item in items) {
+            val cell = positions[item.key] ?: continue
             val id = item.widgetId
             val view =
                 if (id == null) {
@@ -128,7 +129,7 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
                 }
             views[item.key] = view
             addView(view)
-            if (id != null) updateOptions(id, positions.getValue(item.key))
+            if (id != null) updateOptions(id, cell)
         }
         requestLayout()
         invalidate()
@@ -289,7 +290,7 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
                     target.w in limits.min.w..limits.max.w &&
                     target.h in limits.min.h..limits.max.h
             } else inside
-        val solution = if (valid) store.grid.solve(items, key, target) else null
+        val solution = if (valid) store.grid.solve(items, key, target, positions.keys) else null
         targetValid = solution != null
         // Keep the last size that fit while the handle moves past a limit or hits an obstacle.
         if (!resize || solution != null) preview = solution
