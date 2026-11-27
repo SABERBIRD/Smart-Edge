@@ -133,7 +133,7 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="@string/panel_columns"
+                            android:text="@string/panel_grid_title"
                             android:textColor="?attr/colorOnSurface"
                             android:textSize="16sp" />
 
@@ -141,7 +141,7 @@
                             android:id="@+id/tvColumnsValue"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="@string/columns_1"
+                            android:text="4 × 7"
                             android:textColor="?attr/colorOnSurfaceVariant"
                             android:textSize="14sp" />
                     </LinearLayout>

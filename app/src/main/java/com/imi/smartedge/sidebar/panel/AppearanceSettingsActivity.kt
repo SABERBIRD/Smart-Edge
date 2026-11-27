@@ -102,7 +102,8 @@ class AppearanceSettingsActivity : AppCompatActivity() {
         binding.featureShowAppNamesSidebar.isChecked = panelPrefs.showAppNamesSidebar
         binding.featureShowAppNamesDrawer.isChecked = panelPrefs.showAppNamesDrawerRaw
         
-        binding.tvColumnsValue.text = "${panelPrefs.panelColumns} Column${if (panelPrefs.panelColumns > 1) "s" else ""}"
+        val grid = PanelGridStore(this).grid
+        binding.tvColumnsValue.text = "${grid.columns} × ${grid.rows}"
         binding.tvPickerColumnsValue.text = if (panelPrefs.pickerColumns == 3) "3 Columns (Default)" else "2 Columns"
         binding.featureShowRecommended.isChecked = panelPrefs.showRecommendedApps
         val autoCloseSeconds = panelPrefs.autoCloseTimeout
@@ -365,25 +366,7 @@ class AppearanceSettingsActivity : AppCompatActivity() {
                 .show()
         }
 
-        binding.featureColumns.setOnClickListener {
-            val options = arrayOf(getString(R.string.columns_1), getString(R.string.columns_2))
-            val currentSelectedIndex = (panelPrefs.panelColumns - 1).coerceIn(0, 1)
-            var newlySelectedIndex = currentSelectedIndex
-
-            com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
-                .setTitle(R.string.panel_columns)
-                .setSingleChoiceItems(options, currentSelectedIndex) { _, which ->
-                    newlySelectedIndex = which
-                }
-                .setPositiveButton(R.string.btn_apply) { _, _ ->
-                    val columns = newlySelectedIndex + 1
-                    panelPrefs.panelColumns = columns
-                    binding.tvColumnsValue.text = options[newlySelectedIndex]
-                    applyOnly()
-                }
-                .setNegativeButton(android.R.string.cancel, null)
-                .show()
-        }
+        binding.featureColumns.setOnClickListener { showGridSettings() }
 
         binding.featurePickerColumns.setOnClickListener {
             val options = arrayOf("2 Columns", "3 Columns (Default)")
@@ -499,6 +482,54 @@ class AppearanceSettingsActivity : AppCompatActivity() {
                 .setNegativeButton(android.R.string.cancel, null)
                 .show()
         }
+    }
+
+    private fun showGridSettings() {
+        val store = PanelGridStore(this)
+        var columns = store.grid.columns
+        var rows = store.grid.rows
+        val body = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(dpToPx(24), dpToPx(12), dpToPx(24), 0)
+        }
+        val preview = object : View(this) {
+            val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color = com.google.android.material.color.MaterialColors.getColor(body,
+                    com.google.android.material.R.attr.colorPrimary)
+            }
+            override fun onDraw(canvas: android.graphics.Canvas) {
+                val size = minOf(width / columns.toFloat(), height / rows.toFloat())
+                val start = (width-columns*size)/2
+                for (y in 0 until rows) for (x in 0 until columns) {
+                    canvas.drawRoundRect(start+x*size+1,y*size+1,start+(x+1)*size-1,(y+1)*size-1,2f,2f,paint)
+                }
+            }
+        }
+        fun slider(label: Int, minimum: Int, maximum: Int, initial: Int, change: (Int) -> Unit) {
+            val caption = android.widget.TextView(this).apply { text = getString(label)+" · "+initial }
+            body.addView(caption)
+            body.addView(com.google.android.material.slider.Slider(this).apply {
+                valueFrom=minimum.toFloat();valueTo=maximum.toFloat();stepSize=1f;value=initial.toFloat()
+                contentDescription=getString(label)
+                addOnChangeListener { _, value, _ ->
+                    change(value.toInt())
+                    caption.text = getString(label)+" · "+value.toInt()
+                    preview.invalidate()
+                }
+            })
+        }
+        slider(R.string.panel_grid_columns,3,6,columns) { columns=it }
+        slider(R.string.panel_grid_rows,4,10,rows) { rows=it }
+        body.addView(preview,-1,dpToPx(96))
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.panel_grid_title).setView(body)
+            .setNegativeButton(android.R.string.cancel,null)
+            .setPositiveButton(R.string.btn_apply) { _,_ ->
+                val overflow=store.resize(columns,rows)
+                binding.tvColumnsValue.text="$columns × $rows"
+                if(overflow>0) android.widget.Toast.makeText(this,getString(R.string.grid_overflow,overflow),android.widget.Toast.LENGTH_SHORT).show()
+                applyOnly()
+            }.show()
     }
 
     private fun applyOnly() {
