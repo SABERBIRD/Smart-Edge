@@ -63,8 +63,17 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
     private val cw
         get() = (width.toFloat() / cols).coerceAtLeast(1f)
 
+    var editHeightLimit = Int.MAX_VALUE
+        set(value) {
+            if (field == value) return
+            field = value
+            if (editing) requestLayout()
+        }
+
     private val ch
-        get() = store.cellHeight
+        get() = if (editing && !folder) {
+            minOf(store.cellHeight, (editHeightLimit / store.grid.rows).coerceAtLeast(1))
+        } else store.cellHeight
 
     private fun dp(v: Int) = context.dpToPx(v).toFloat()
 
@@ -128,7 +137,7 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
     private fun updateOptions(id: Int, c: Cell) {
         val density = resources.displayMetrics.density
         val w = (c.w * store.cellWidth / density).roundToInt()
-        val h = (c.h * ch / density).roundToInt()
+        val h = (c.h * store.cellHeight / density).roundToInt()
         val options = manager.getAppWidgetOptions(id)
         if (
             options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH) == w &&

@@ -43,7 +43,21 @@ class SidePanelView @JvmOverloads constructor(
         get() = binding.panelGrid.host
         set(value) { binding.panelGrid.host = value }
     fun refreshGrid() = binding.panelGrid.display(adapter,navigationStack.isNotEmpty())
-    fun setGridEditing(enabled: Boolean) { binding.panelGrid.editing = enabled && navigationStack.isEmpty() }
+    fun setGridEditing(enabled: Boolean) {
+        val editing = enabled && navigationStack.isEmpty()
+        if (binding.panelGrid.editing == editing) return
+        binding.panelGrid.editing = editing
+        if (editing) {
+            binding.rvPanelApps.scrollTo(0, 0)
+        } else if (panelPrefs.rememberScroll) {
+            val previous = panelPrefs.lastSidebarScroll
+            binding.rvPanelApps.post {
+                if (!binding.panelGrid.editing && navigationStack.isEmpty()) {
+                    binding.rvPanelApps.scrollTo(0, previous)
+                }
+            }
+        }
+    }
     private var isPickerOpenInternal = false
     
     // Track folder navigation
@@ -132,7 +146,7 @@ class SidePanelView @JvmOverloads constructor(
 
         binding.panelGrid.onRemoved = { refreshGrid(); onAppsChanged?.invoke() }
         binding.rvPanelApps.setOnScrollChangeListener { _, _, y, _, _ ->
-            if (panelPrefs.rememberScroll) panelPrefs.lastSidebarScroll = y
+            if (panelPrefs.rememberScroll && !binding.panelGrid.editing) panelPrefs.lastSidebarScroll = y
         }
         updateSideLayout()
 
@@ -367,6 +381,7 @@ class SidePanelView @JvmOverloads constructor(
         // Apply dynamic height using ConstraintLayout's max-height constraint instead of brittle manual item height guessing
         val rvLp = binding.rvPanelApps.layoutParams
         val maxRvHeightPx = context.dpToPx((targetRvHeightDp * scale).toInt())
+        binding.panelGrid.editHeightLimit = maxRvHeightPx
         
         val constraintSet = androidx.constraintlayout.widget.ConstraintSet()
         constraintSet.clone(binding.panelCard)
@@ -432,7 +447,13 @@ class SidePanelView @JvmOverloads constructor(
         adapter.submitList(apps)
         refreshGrid()
         updateSideLayout()
-        if (panelPrefs.rememberScroll && navigationStack.isEmpty()) binding.rvPanelApps.post { binding.rvPanelApps.scrollTo(0,previous) }
+        if (panelPrefs.rememberScroll && navigationStack.isEmpty()) {
+            binding.rvPanelApps.post {
+                if (!binding.panelGrid.editing && navigationStack.isEmpty()) {
+                    binding.rvPanelApps.scrollTo(0, previous)
+                }
+            }
+        }
         onComplete?.invoke()
     }
 
