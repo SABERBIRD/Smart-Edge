@@ -23,7 +23,10 @@ internal class PanelGridStore(val context: Context) {
     val cellHeight get() = (64 * context.resources.displayMetrics.density * scale).toInt().coerceAtLeast(1)
 
     fun items(): List<GridItem> {
-        val pinned = prefs.getPanelApps().map { "app:" + it }.distinct()
+        val pinned = buildList {
+            prefs.getPanelApps().forEach { add("app:" + it) }
+            if (prefs.showTools && prefs.showToolsPanelButton) add("app:smartedge.tool.tools")
+        }.distinct()
         val saved = read(storage.getString(GRID_ITEMS,null))
         val items = saved.filter { it.widgetId != null || it.key in pinned }.toMutableList()
         val layout = grid

@@ -32,6 +32,29 @@ class FloatingPanelService : Service() {
     private var notchHandleView: NotchHandleView? = null
     private var sidePanelView: SidePanelView? = null
     private var pickerPanelView: AppPickerPanelView? = null
+    private val gridStore by lazy { PanelGridStore(this) }
+    private val widgetHost by lazy {
+        object : android.appwidget.AppWidgetHost(this, PANEL_HOST_ID) {
+            override fun onProvidersChanged() {
+                super.onProvidersChanged()
+                pruneMissingWidgets()
+                if (isPanelOpen) sidePanelView?.refreshGrid()
+            }
+        }
+    }
+    private val gridListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == GRID_ITEMS && isPanelOpen) handler.post { if (isPanelOpen) sidePanelView?.refreshGrid() }
+    }
+
+    private fun pruneMissingWidgets() {
+        val manager=android.appwidget.AppWidgetManager.getInstance(this)
+        val items=gridStore.items()
+        val missing=items.filter { it.widgetId != null && manager.getAppWidgetInfo(it.widgetId!!) ?.provider?.flattenToString() != it.provider }
+        if(missing.isEmpty()) return
+        gridStore.save(items - missing.toSet())
+        missing.forEach { widgetHost.deleteAppWidgetId(it.widgetId!!) }
+    }
+
     private var isPanelOpenedFromRight: Boolean = true
     
     private var rootLayout: android.widget.FrameLayout? = null
@@ -159,6 +182,7 @@ class FloatingPanelService : Service() {
             startForeground(NOTIFICATION_ID, buildNotification())
         }
 
+        panelPrefs.prefs.registerOnSharedPreferenceChangeListener(gridListener)
         initSidePanel()
         initPickerPanel()
         
@@ -298,30 +322,7 @@ class FloatingPanelService : Service() {
                             panel.layoutParams = lp
                         }
                     }
-                    pickerPanelView?.let { picker ->
-                        val lp = picker.layoutParams as? android.widget.FrameLayout.LayoutParams
-                        if (lp != null) {
-                            lp.gravity = if (isRightSide) Gravity.END or Gravity.CENTER_VERTICAL
-                                         else Gravity.START or Gravity.CENTER_VERTICAL
-                            val displayMetrics = resources.displayMetrics
-                            val screenWidthDp = displayMetrics.widthPixels / displayMetrics.density
-                            val baseSideOccupiedDp = 72f + 12f
-                            val safeMarginDp = 8f
-                            val cols = panelPrefs.pickerColumns
-                            val desiredWidthDp = if (cols == 3) 256f else 220f
-                            val totalAvailableSpaceDp = (screenWidthDp - baseSideOccupiedDp - safeMarginDp).coerceAtLeast(180f)
-                            val requestedGapDp = panelPrefs.pickerGap.coerceIn(0, 36)
-                            val maxPossibleGapDp = (totalAvailableSpaceDp - desiredWidthDp).coerceAtLeast(0f)
-                            val effectiveGapDp = requestedGapDp.toFloat().coerceAtMost(maxPossibleGapDp)
-                            val sideOccupiedDp = baseSideOccupiedDp + effectiveGapDp
-                            val maxAvailableWidthDp = (screenWidthDp - sideOccupiedDp - safeMarginDp).coerceAtLeast(180f)
-                            val pickerWidthDp = desiredWidthDp.coerceAtMost(maxAvailableWidthDp).toInt()
-                            lp.width = dpToPx(pickerWidthDp)
-                            val gapPx = (sideOccupiedDp * displayMetrics.density).toInt()
-                            if (isRightSide) lp.marginEnd = gapPx else lp.marginStart = gapPx
-                            picker.layoutParams = lp
-                        }
-                    }
+                    if (isPickerOpen) pickerPanelView?.let { positionPicker(it, isPanelOpenedFromRight) }
 
                     pickerPanelView?.applyTheme()
                     pickerPanelView?.clearIcons()
@@ -458,6 +459,8 @@ class FloatingPanelService : Service() {
     }
 
     override fun onDestroy() {
+        panelPrefs.prefs.unregisterOnSharedPreferenceChangeListener(gridListener)
+        widgetHost.stopListening()
         super.onDestroy()
         isRunning = false
         try {
@@ -729,6 +732,7 @@ class FloatingPanelService : Service() {
     private fun initSidePanel() {
         val themedContext = android.view.ContextThemeWrapper(this, R.style.Theme_SidePanel_M3)
         sidePanelView = SidePanelView(themedContext).apply {
+            widgetHost = this@FloatingPanelService.widgetHost
             onClose = { closePanel() }
             onAppsChanged = {
                 refreshApps()
@@ -770,6 +774,7 @@ class FloatingPanelService : Service() {
         pickerPanelView = AppPickerPanelView(themedContext).apply {
             onClose = { closePicker() }
             onAppLaunched = { closePanel() }
+            onEditModeChanged = { sidePanelView?.setGridEditing(it) }
             onToggleApp = { app, isSelected ->
                 if (isSelected) {
                     panelPrefs.addApp(app.identifier)
@@ -932,6 +937,8 @@ class FloatingPanelService : Service() {
     private fun openPanel(fromRight: Boolean = panelPrefs.panelSide != PanelPreferences.SIDE_LEFT) {
         if (isPanelOpen || !panelPrefs.serviceEnabled) return
         isPanelOpen = true
+        widgetHost.startListening()
+        pruneMissingWidgets()
         isPanelOpenedFromRight = fromRight
         resetAutoCloseTimer()
         refreshApps() // Load apps in background while panel opens
@@ -1023,10 +1030,13 @@ class FloatingPanelService : Service() {
 
         val wasOpen = isPanelOpen
         isPanelOpen = false
+        if (wasOpen) widgetHost.stopListening()
         
         if (immediate) {
             if (isPickerOpen) {
                 isPickerOpen = false
+                pickerPanelView?.setEditMode(false)
+                sidePanelView?.apply { scaleX=1f;scaleY=1f;translationY=0f;setGridEditing(false) }
                 pickerPanelView?.visibility = View.GONE
             }
             sidePanelView?.visibility = View.GONE
@@ -1109,9 +1119,6 @@ class FloatingPanelService : Service() {
     private fun openPicker(enableEditMode: Boolean = false) {
         if (isPickerOpen) return
         isPickerOpen = true
-        sidePanelView?.setColumns(1)
-        sidePanelView?.setEditButtonVisible(true)
-        sidePanelView?.scrollToBottom()
         sidePanelView?.animatePickerToggle(true)
         pickerPanelView?.let { picker ->
             picker.setEditMode(enableEditMode)
@@ -1119,47 +1126,7 @@ class FloatingPanelService : Service() {
             picker.loadApps()
             picker.setOnClickListener { }
             val isRight = isPanelOpenedFromRight
-            val sidePanelWidthDp = 72f
-            val sidePanelMarginDp = 12f
-            
-            // Dynamic Height calculation for Picker Panel based on Screen Height
-            val displayMetrics = resources.displayMetrics
-            val screenHeightPx = displayMetrics.heightPixels
-            val screenWidthPx = displayMetrics.widthPixels
-            val screenWidthDp = screenWidthPx / displayMetrics.density
-            
-            // Max height for picker: User preference, with a sane minimum for usability
-            val maxAllowedHeightDp = Math.max(300f, panelPrefs.pickerMaxHeight.toFloat())
-            val maxPickerHeightPx = (maxAllowedHeightDp * displayMetrics.density).toInt()
-
-            val safeMarginDp = 8f
-            val baseSideOccupiedDp = sidePanelWidthDp + sidePanelMarginDp
-
-            val cols = panelPrefs.pickerColumns
-            val desiredWidthDp = if (cols == 3) 256f else 220f
-            
-            val totalAvailableSpaceDp = (screenWidthDp - baseSideOccupiedDp - safeMarginDp).coerceAtLeast(180f)
-            val requestedGapDp = panelPrefs.pickerGap.coerceIn(0, 36)
-            val maxPossibleGapDp = (totalAvailableSpaceDp - desiredWidthDp).coerceAtLeast(0f)
-            val effectiveGapDp = requestedGapDp.toFloat().coerceAtMost(maxPossibleGapDp)
-            
-            val sideOccupiedDp = baseSideOccupiedDp + effectiveGapDp
-            val maxAvailableWidthDp = (screenWidthDp - sideOccupiedDp - safeMarginDp).coerceAtLeast(180f)
-            val pickerWidthDp = desiredWidthDp.coerceAtMost(maxAvailableWidthDp).toInt()
-            val lp = android.widget.FrameLayout.LayoutParams(dpToPx(pickerWidthDp), android.widget.FrameLayout.LayoutParams.WRAP_CONTENT)
-            
-            lp.gravity = if (isRight) Gravity.CENTER_VERTICAL or Gravity.END
-                         else Gravity.CENTER_VERTICAL or Gravity.START
-            
-            // Fixed alignment calculation: Sidepanel occupies (margin + width) space
-            val gapPx = (sideOccupiedDp * displayMetrics.density).toInt()
-            if (isRight) lp.marginEnd = gapPx else lp.marginStart = gapPx
-            
-            picker.layoutParams = lp
-            picker.updateColumns()
-            // Force the internal RecyclerView to not exceed a certain height
-            picker.setMaxRecyclerViewHeight(maxPickerHeightPx - dpToPx(80)) // Subtract header space (approx 80dp)
-            
+            positionPicker(picker,isRight)
             picker.alpha = 0f
             picker.visibility = View.VISIBLE
             picker.handleKeyboard()
@@ -1174,17 +1141,51 @@ class FloatingPanelService : Service() {
         }
     }
 
+    private fun positionPicker(picker: AppPickerPanelView, right: Boolean) {
+        val panel = sidePanelView ?: return
+        val screen = resources.displayMetrics
+        val width = rootLayout?.width?.takeIf { it > 0 } ?: screen.widthPixels
+        val height = rootLayout?.height?.takeIf { it > 0 } ?: screen.heightPixels
+        val inset = dpToPx(8)
+        val gap = dpToPx(panelPrefs.pickerGap.coerceIn(0,36))
+        val sideWidth = panel.panelPixelWidth + dpToPx(12)
+        val stacked = width < sideWidth + dpToPx(240) + gap + inset
+        val desiredWidth = dpToPx(if (panelPrefs.pickerColumns == 3) 256 else 220)
+        val params = android.widget.FrameLayout.LayoutParams(desiredWidth.coerceAtMost(width-2*inset),
+            android.widget.FrameLayout.LayoutParams.WRAP_CONTENT)
+        val edge = if (right) Gravity.END else Gravity.START
+        var maxHeight = dpToPx(panelPrefs.pickerMaxHeight)
+        if (stacked) {
+            val scale = minOf(.76f, height * .52f / panel.panelPixelHeight.coerceAtLeast(1))
+            panel.pivotX = if (right) panel.width.toFloat() else 0f
+            panel.pivotY = panel.height/2f
+            panel.scaleX = scale
+            panel.scaleY = scale
+            val scaledHeight = (panel.panelPixelHeight * scale).toInt()
+            panel.translationY = (inset + scaledHeight/2 - height/2).toFloat()
+            params.gravity = Gravity.TOP or edge
+            params.topMargin = scaledHeight + 2*inset
+            if(right) params.marginEnd=inset else params.marginStart=inset
+            maxHeight = minOf(maxHeight,height-params.topMargin-inset)
+        } else {
+            panel.scaleX=1f
+            panel.scaleY=1f
+            panel.translationY=0f
+            val margin = sideWidth+gap
+            params.gravity = Gravity.CENTER_VERTICAL or edge
+            params.width = minOf(params.width,width-margin-inset)
+            if(right) params.marginEnd=margin else params.marginStart=margin
+        }
+        picker.layoutParams=params
+        picker.updateColumns()
+        picker.setMaxRecyclerViewHeight((maxHeight-dpToPx(146)).coerceAtLeast(dpToPx(48)))
+    }
+
     private fun closePicker() {
         if (!isPickerOpen) return
         isPickerOpen = false
         sidePanelView?.animatePickerToggle(false)
-        Handler(Looper.getMainLooper()).postDelayed({
-            if (!isPickerOpen) {
-                val originalCols = panelPrefs.panelColumns
-                sidePanelView?.setEditButtonVisible(false) 
-                sidePanelView?.setColumns(originalCols)
-            }
-        }, 250)
+        sidePanelView?.apply { scaleX=1f;scaleY=1f;translationY=0f;setGridEditing(false) }
         pickerPanelView?.let { picker ->
             picker.setEditMode(false)
             picker.invalidateAppList()

@@ -41,7 +41,7 @@
         app:layout_constraintBottom_toBottomOf="parent" />
 
     <!-- Scrollable app list -->
-    <androidx.recyclerview.widget.RecyclerView
+    <ScrollView
         android:id="@+id/rvPanelApps"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -52,7 +52,10 @@
         android:layout_marginEnd="8dp"
         app:layout_constraintVertical_bias="0.0"
         app:layout_constraintTop_toTopOf="parent"
-        app:layout_constraintBottom_toTopOf="@id/toolsContainer" />
+        app:layout_constraintBottom_toTopOf="@id/toolsContainer"  >
+        <com.imi.smartedge.sidebar.panel.PanelGridLayout
+            android:id="@+id/panelGrid" android:layout_width="match_parent" android:layout_height="wrap_content" />
+    </ScrollView>
 
     <!-- Tools Section -->
     <LinearLayout

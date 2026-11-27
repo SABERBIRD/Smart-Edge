@@ -148,9 +148,9 @@ class SettingsMainActivity : AppCompatActivity() {
         ))
         allSettings.add(SettingItem(
             getString(R.string.panel_grid_title),
-            "Display 1 or 2 columns of apps",
+            "Panel grid width and height",
             catAppearance,
-            "columns grid layout 1 2 width apps count items",
+            "columns rows grid layout width height widget apps",
             AppearanceSettingsActivity::class.java,
             "feature_columns"
         ))

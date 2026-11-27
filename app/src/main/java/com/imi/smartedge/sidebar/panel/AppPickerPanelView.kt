@@ -36,6 +36,11 @@ class AppPickerPanelView @JvmOverloads constructor(
         const val VIEW_TYPE_DIVIDER = 2
     }
 
+    var onEditModeChanged: ((Boolean) -> Unit)? = null
+    private var widgetsVisible = false
+    private var widgetProviders = emptyList<android.appwidget.AppWidgetProviderInfo>()
+    private val gridStore = PanelGridStore(context)
+
     var onClose: (() -> Unit)? = null
     var onAppLaunched: (() -> Unit)? = null
     var onToggleApp: ((AppInfo, Boolean) -> Unit)? = null
@@ -135,17 +140,10 @@ class AppPickerPanelView @JvmOverloads constructor(
         // Hide type toggle for now
         view.findViewById<View>(R.id.layoutTypeToggle).visibility = View.GONE
 
-        btnTypeApps.setOnClickListener {
-            if (currentType != AppInfo.Type.APP) {
-                currentType = AppInfo.Type.APP
-                updateTypeToggleUI()
-                loadApps(forceRefresh = true)
-            }
-        }
-
-        btnTypeActivities.setOnClickListener {
-            // Disabled for now
-        }
+        btnTypeActivities.setText(R.string.grid_widgets)
+        btnTypeActivities.isAllCaps = true
+        btnTypeApps.setOnClickListener { showWidgetTab(false) }
+        btnTypeActivities.setOnClickListener { showWidgetTab(true) }
 
         // Attempt to force floating keyboard for overlay panels
         etSearch.privateImeOptions = "nm" // This sometimes hints keyboards to stay compact
@@ -240,7 +238,7 @@ class AppPickerPanelView @JvmOverloads constructor(
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                 btnSearchClear.visibility = if (s.isNullOrEmpty()) View.GONE else View.VISIBLE
-                filter(s.toString())
+                if(widgetsVisible) renderWidgets(s.toString()) else filter(s.toString())
             }
             override fun afterTextChanged(s: Editable?) {}
         })
@@ -394,6 +392,9 @@ class AppPickerPanelView @JvmOverloads constructor(
     fun setEditMode(enabled: Boolean) {
         if (isEditMode == enabled) return
         isEditMode = enabled
+        findViewById<View>(R.id.layoutTypeToggle).visibility = if(enabled) View.VISIBLE else View.GONE
+        showWidgetTab(false)
+        onEditModeChanged?.invoke(enabled)
         tvHeader.text = if (isEditMode) context.getString(R.string.picker_manage_panel) else context.getString(R.string.picker_all_apps)
         btnEdit.text = if (isEditMode) context.getString(R.string.picker_btn_done) else context.getString(R.string.picker_btn_edit)
         
@@ -419,13 +420,53 @@ class AppPickerPanelView @JvmOverloads constructor(
         return super.dispatchKeyEvent(event)
     }
 
+    private fun showWidgetTab(show: Boolean) {
+        widgetsVisible = show && isEditMode
+        rvPickerGrid.visibility = if(widgetsVisible) View.GONE else View.VISIBLE
+        findViewById<View>(R.id.widgetScroll).visibility = if(widgetsVisible) View.VISIBLE else View.GONE
+        updateTypeToggleUI()
+        if (widgetsVisible) {
+            widgetProviders = android.appwidget.AppWidgetManager.getInstance(context).installedProviders
+                .sortedBy { it.loadLabel(context.packageManager) }
+            renderWidgets(etSearch.text.toString())
+        } else filter(etSearch.text.toString())
+    }
+
+    private fun renderWidgets(query: String) {
+        val list=findViewById<LinearLayout>(R.id.widgetList)
+        list.removeAllViews()
+        val pm=context.packageManager
+        for(info in widgetProviders) {
+            val label=info.loadLabel(pm)
+            val app=runCatching { pm.getApplicationLabel(pm.getApplicationInfo(info.provider.packageName,0)).toString() }.getOrDefault(info.provider.packageName)
+            if(!label.contains(query,true) && !app.contains(query,true)) continue
+            val row=LayoutInflater.from(context).inflate(R.layout.item_picker_app_rich,list,false)
+            row.findViewById<TextView>(R.id.tvPickerAppName).text=label
+            val size=gridStore.bounds(info).default
+            row.findViewById<TextView>(R.id.tvPickerPackageName).text="$app · ${size.w}×${size.h}"
+            row.findViewById<ImageView>(R.id.ivPickerAppIcon).setImageDrawable(
+                info.loadPreviewImage(context,0) ?: info.loadIcon(context,0))
+            row.findViewById<View>(R.id.ivPickerCheck).visibility=View.VISIBLE
+            row.setOnClickListener { WidgetBindActivity.launch(context,info.provider) }
+            list.addView(row)
+        }
+        list.addView(android.widget.Button(context).apply {
+            setText(R.string.grid_system_picker)
+            setOnClickListener { WidgetBindActivity.launch(context,null) }
+        })
+        val scroll=findViewById<View>(R.id.widgetScroll)
+        scroll.layoutParams=scroll.layoutParams.apply {
+            height=if(lastMaxPx>0) minOf(lastMaxPx,context.dpToPx(64)*list.childCount) else ViewGroup.LayoutParams.WRAP_CONTENT
+        }
+    }
+
     private fun updateTypeToggleUI() {
         val accentColor = try {
             if (panelPrefs.useCustomAccent) Color.parseColor(panelPrefs.accentColor)
             else Color.parseColor("#4A9EFF")
         } catch (e: Exception) { Color.parseColor("#4A9EFF") }
 
-        if (currentType == AppInfo.Type.APP) {
+        if (!widgetsVisible) {
             btnTypeApps.backgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#1AFFFFFF"))
             btnTypeApps.setTextColor(Color.WHITE)
             btnTypeActivities.backgroundTintList = android.content.res.ColorStateList.valueOf(Color.TRANSPARENT)
@@ -905,6 +946,11 @@ class AppPickerPanelView @JvmOverloads constructor(
 
         private fun toggleAppSelection(app: AppInfo, position: Int, plusView: View) {
             val newState = !app.isInPanel
+            val existing = gridStore.items()
+            if (newState && gridStore.grid.free(Cell(0,0),gridStore.grid.place(existing).values) == null) {
+                android.widget.Toast.makeText(context,R.string.grid_no_space,android.widget.Toast.LENGTH_SHORT).show()
+                return
+            }
             app.isInPanel = newState
             onToggleApp?.invoke(app, newState)
 
@@ -924,6 +970,7 @@ class AppPickerPanelView @JvmOverloads constructor(
         }
 
         fun launchFirstItem(): Boolean {
+            if (widgetsVisible || isEditMode) return false
             val firstAppItem = currentList.filterIsInstance<PickerItem.App>().firstOrNull() ?: return false
             launchApp(firstAppItem.app)
             return true
