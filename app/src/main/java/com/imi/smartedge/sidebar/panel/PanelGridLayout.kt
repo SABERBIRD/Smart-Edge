@@ -137,7 +137,10 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
 
     private fun updateOptions(id: Int, c: Cell) {
         val density = resources.displayMetrics.density
-        val w = (c.w * store.cellWidth / density).roundToInt()
+        // Report the real on-screen cell width once laid out; height uses the non-edit cell
+        // height because edit mode compresses rows to fit the viewport.
+        val cellW = if (width > 0) cw else store.cellWidth.toFloat()
+        val w = (c.w * cellW / density).roundToInt()
         val h = (c.h * store.cellHeight / density).roundToInt()
         val options = manager.getAppWidgetOptions(id)
         if (
@@ -156,6 +159,15 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
                 AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT,
             )) options.putInt(key, h)
         manager.updateAppWidgetOptions(id, options)
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (w != oldw)
+            for (item in items) {
+                val id = item.widgetId ?: continue
+                positions[item.key]?.let { updateOptions(id, it) }
+            }
     }
 
     fun rowOf(identifier: String) = positions["app:" + identifier]?.y ?: 0
@@ -231,17 +243,23 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
                         val c = preview?.get(key)
                         if (c != null && c != startCell) {
                             val all = store.items()
-                            val source = all.find { it.key == key } ?: items.first { it.key == key }
-                            store.save(
-                                all.filterNot { it.key == key } +
-                                    source.copy(home = c, priority = System.currentTimeMillis())
-                            )
+                            val source = all.find { it.key == key } ?: items.firstOrNull { it.key == key }
+                            if (source != null)
+                                store.save(
+                                    all.filterNot { it.key == key } +
+                                        source.copy(home = c, priority = System.currentTimeMillis())
+                                )
                             key.removePrefix("widget:").toIntOrNull()?.let { updateOptions(it, c) }
                         }
                         if (key.startsWith("widget:")) selected = key
                         haptic()
                     } else if (edge == Edge.REMOVE) {
-                        val item = items.first { it.key == key }
+                        val item = items.firstOrNull { it.key == key }
+                        if (item == null) {
+                            resetGesture()
+                            invalidate()
+                            return true
+                        }
                         if (key == "app:smartedge.tool.tools") prefs.showToolsPanelButton = false
                         item.widgetId?.let { host?.deleteAppWidgetId(it) }
                         if (item.widgetId == null) prefs.removeApp(key.removePrefix("app:"))

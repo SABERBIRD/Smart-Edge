@@ -37,6 +37,11 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Installs next to the store/release build instead of replacing it.
+            applicationIdSuffix = ".gridtest"
+            versionNameSuffix = "-gridtest"
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -44,7 +49,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = signingConfigs.getByName("release")
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 

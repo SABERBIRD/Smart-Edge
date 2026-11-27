@@ -450,10 +450,17 @@ class AppPickerPanelView @JvmOverloads constructor(
             row.setOnClickListener { WidgetBindActivity.launch(context,info.provider) }
             list.addView(row)
         }
-        list.addView(android.widget.Button(context).apply {
-            setText(R.string.grid_system_picker)
-            setOnClickListener { WidgetBindActivity.launch(context,null) }
-        })
+        // System picker fallback, styled like the provider rows above.
+        val systemRow=LayoutInflater.from(context).inflate(R.layout.item_picker_app_rich,list,false)
+        systemRow.findViewById<TextView>(R.id.tvPickerAppName).setText(R.string.grid_system_picker)
+        systemRow.findViewById<TextView>(R.id.tvPickerPackageName).visibility=View.GONE
+        systemRow.findViewById<ImageView>(R.id.ivPickerAppIcon).apply {
+            setImageResource(R.drawable.ic_plus)
+            imageTintList=android.content.res.ColorStateList.valueOf(Color.WHITE)
+        }
+        systemRow.findViewById<View>(R.id.ivPickerCheck).visibility=View.GONE
+        systemRow.setOnClickListener { WidgetBindActivity.launch(context,null) }
+        list.addView(systemRow)
         val scroll=findViewById<View>(R.id.widgetScroll)
         scroll.layoutParams=scroll.layoutParams.apply {
             height=if(lastMaxPx>0) minOf(lastMaxPx,context.dpToPx(64)*list.childCount) else ViewGroup.LayoutParams.WRAP_CONTENT
