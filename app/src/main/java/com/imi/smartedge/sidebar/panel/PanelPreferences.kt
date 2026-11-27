@@ -370,7 +370,8 @@ class PanelPreferences(context: Context) {
                 if (obj.has(KEY_SWIPE_SENSITIVITY)) putInt(KEY_SWIPE_SENSITIVITY, obj.getInt(KEY_SWIPE_SENSITIVITY))
                 if (obj.has(KEY_AUTO_CLOSE_TIMEOUT)) putInt(KEY_AUTO_CLOSE_TIMEOUT, obj.getInt(KEY_AUTO_CLOSE_TIMEOUT))
                 if (obj.has(KEY_FREEFORM_WINDOWING_MODE_INT)) putInt(KEY_FREEFORM_WINDOWING_MODE_INT, obj.getInt(KEY_FREEFORM_WINDOWING_MODE_INT))
-                if (obj.has(KEY_USE_SHELL_FOR_FREEFORM)) putInt(KEY_USE_SHELL_FOR_FREEFORM, obj.getInt(KEY_USE_SHELL_FOR_FREEFORM))
+                // Backups store this flag as 0/1; keep it a Boolean in prefs so the getter can read it.
+                if (obj.has(KEY_USE_SHELL_FOR_FREEFORM)) putBoolean(KEY_USE_SHELL_FOR_FREEFORM, obj.optInt(KEY_USE_SHELL_FOR_FREEFORM, if (obj.optBoolean(KEY_USE_SHELL_FOR_FREEFORM)) 1 else 0) != 0)
                 if (obj.has(KEY_FREEFORM_CUSTOM_W)) putInt(KEY_FREEFORM_CUSTOM_W, obj.getInt(KEY_FREEFORM_CUSTOM_W))
                 if (obj.has(KEY_FREEFORM_CUSTOM_H)) putInt(KEY_FREEFORM_CUSTOM_H, obj.getInt(KEY_FREEFORM_CUSTOM_H))
                 if (obj.has(KEY_THEME_MODE)) putInt(KEY_THEME_MODE, obj.getInt(KEY_THEME_MODE))
@@ -556,7 +557,12 @@ class PanelPreferences(context: Context) {
         set(value) = prefs.edit { putInt(KEY_FREEFORM_WINDOWING_MODE_INT, value) }
 
     var useShellForFreeform: Boolean
-        get() = prefs.getBoolean(KEY_USE_SHELL_FOR_FREEFORM, false)
+        // Older restores wrote this as Int, which made getBoolean throw ClassCastException.
+        get() = when (val v = prefs.all[KEY_USE_SHELL_FOR_FREEFORM]) {
+            is Boolean -> v
+            is Int -> v != 0
+            else -> false
+        }
         set(value) = prefs.edit { putBoolean(KEY_USE_SHELL_FOR_FREEFORM, value) }
 
     var freeformCustomWidth: Int
