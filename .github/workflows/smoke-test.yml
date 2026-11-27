@@ -1,6 +1,9 @@
 name: Settings smoke test (emulator)
 
 on:
+  push:
+    branches:
+      - 'claude/**'
   workflow_dispatch:
 
 jobs:
