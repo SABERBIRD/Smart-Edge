@@ -33,6 +33,7 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
     private var startY = 0f
     private var startCell: Cell? = null
     private var lastTarget: Cell? = null
+    private var targetValid = false
     private var preview: Map<String, Cell>? = null
     private var moving = false
     private var folder = false
@@ -215,8 +216,8 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
             MotionEvent.ACTION_UP -> {
                 val key = pressed
                 if (key != null) {
+                    if (moving || edge != Edge.REMOVE) move(ev.x, ev.y)
                     if (moving) {
-                        move(ev.x, ev.y)
                         val c = preview?.get(key)
                         if (c != null && c != startCell) {
                             val all = store.items()
@@ -274,12 +275,15 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
         val inside = x >= 0 && x < width && y >= 0 && y < height
         val limits = if (resize) bounds(key) else null
         val valid =
-            inside &&
-                (!resize ||
-                    limits != null &&
-                        target.w in limits.min.w..limits.max.w &&
-                        target.h in limits.min.h..limits.max.h)
-        preview = if (valid) store.grid.solve(items, key, target) else null
+            if (resize) {
+                limits != null &&
+                    target.w in limits.min.w..limits.max.w &&
+                    target.h in limits.min.h..limits.max.h
+            } else inside
+        val solution = if (valid) store.grid.solve(items, key, target) else null
+        targetValid = solution != null
+        // Keep the last size that fit while the handle moves past a limit or hits an obstacle.
+        if (!resize || solution != null) preview = solution
         if (lastTarget != target) haptic()
         lastTarget = target
         if (!resize)
@@ -308,6 +312,7 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
         moving = false
         preview = null
         lastTarget = null
+        targetValid = false
         startCell = null
         parent?.requestDisallowInterceptTouchEvent(false)
         requestLayout()
@@ -401,7 +406,7 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
         paint.strokeWidth = dp(2)
         paint.color =
             if (moving) {
-                if (preview != null) 0xff2ecc71.toInt() else 0xffef4444.toInt()
+                if (targetValid) 0xff2ecc71.toInt() else 0xffef4444.toInt()
             } else if (prefs.useCustomAccent)
                 runCatching { Color.parseColor(prefs.accentColor) }.getOrDefault(0xff4a9eff.toInt())
             else 0xff4a9eff.toInt()
