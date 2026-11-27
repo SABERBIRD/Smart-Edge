@@ -431,4 +431,5 @@
     <string name="grid_widgets">विजेट</string>
     <string name="grid_system_picker">सिस्टम विजेट चयनकर्ता खोलें</string>
     <string name="grid_overflow">ग्रिड के बाहर आइटम: %1$d</string>
+    <string name="grid_wiggle">संपादन के दौरान आइकन हिलाएँ</string>
 </resources>

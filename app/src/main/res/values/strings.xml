@@ -433,4 +433,5 @@
     <string name="grid_widgets">Widgets</string>
     <string name="grid_system_picker">Open system widget picker</string>
     <string name="grid_overflow">Items outside the grid: %1$d</string>
+    <string name="grid_wiggle">Wiggle icons while editing</string>
 </resources>

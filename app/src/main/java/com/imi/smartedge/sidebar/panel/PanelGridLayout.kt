@@ -347,6 +347,21 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
                 ?.key
         }
 
+    override fun drawChild(canvas: Canvas, child: View, drawingTime: Long): Boolean {
+        if (!editing || folder || !prefs.editWiggle || !android.animation.ValueAnimator.areAnimatorsEnabled()
+            || child === views[selected] || child === views[pressed]) {
+            return super.drawChild(canvas, child, drawingTime)
+        }
+        val phase = (drawingTime % 320) * (2 * Math.PI / 320) + indexOfChild(child)
+        val angle = (1.2 * kotlin.math.sin(phase)).toFloat()
+        val previous = canvas.save()
+        canvas.rotate(angle, child.x + child.width / 2f, child.y + child.height / 2f)
+        val more = super.drawChild(canvas, child, drawingTime)
+        canvas.restoreToCount(previous)
+        postInvalidateOnAnimation()
+        return more
+    }
+
     override fun dispatchDraw(canvas: Canvas) {
         if (editing && !folder) {
             paint.color = 0x24FFFFFF

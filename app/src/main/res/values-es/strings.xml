@@ -423,4 +423,5 @@
     <string name="grid_widgets">Widgets</string>
     <string name="grid_system_picker">Abrir el selector de widgets del sistema</string>
     <string name="grid_overflow">Elementos fuera de la cuadrícula: %1$d</string>
+    <string name="grid_wiggle">Animar los iconos al editar</string>
 </resources>

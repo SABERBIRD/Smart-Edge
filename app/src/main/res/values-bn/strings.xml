@@ -431,4 +431,5 @@
     <string name="grid_widgets">উইজেট</string>
     <string name="grid_system_picker">সিস্টেম উইজেট নির্বাচক খুলুন</string>
     <string name="grid_overflow">গ্রিডের বাইরের আইটেম: %1$d</string>
+    <string name="grid_wiggle">সম্পাদনার সময় আইকন দোলান</string>
 </resources>

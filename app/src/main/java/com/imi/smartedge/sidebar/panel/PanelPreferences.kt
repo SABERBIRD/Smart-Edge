@@ -12,6 +12,10 @@ import androidx.core.content.edit
 class PanelPreferences(context: Context) {
 
     private val appContext = context.applicationContext
+    var editWiggle: Boolean
+        get() = prefs.getBoolean("panel_edit_wiggle", false)
+        set(value) = prefs.edit { putBoolean("panel_edit_wiggle", value) }
+
     internal val prefs: SharedPreferences =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
@@ -233,6 +237,7 @@ class PanelPreferences(context: Context) {
         val obj = org.json.JSONObject()
         obj.put("_version", 1)
         obj.put("_app", "SmartEdge")
+        obj.put("panel_edit_wiggle", editWiggle)
         obj.put(GRID_ITEMS, prefs.getString(GRID_ITEMS, "[]"))
         obj.put(GRID_COLS, prefs.getInt(GRID_COLS, 4))
         obj.put(GRID_ROWS, prefs.getInt(GRID_ROWS, 7))
@@ -329,6 +334,7 @@ class PanelPreferences(context: Context) {
         return try {
             val obj = org.json.JSONObject(json)
             prefs.edit {
+                if (obj.has("panel_edit_wiggle")) putBoolean("panel_edit_wiggle",obj.getBoolean("panel_edit_wiggle"))
                 if (obj.has(GRID_ITEMS)) putString(GRID_ITEMS,obj.getString(GRID_ITEMS))
                 if (obj.has(GRID_COLS)) putInt(GRID_COLS,obj.getInt(GRID_COLS).coerceIn(3,6))
                 if (obj.has(GRID_ROWS)) putInt(GRID_ROWS,obj.getInt(GRID_ROWS).coerceIn(4,10))
@@ -481,6 +487,7 @@ class PanelPreferences(context: Context) {
             putBoolean(KEY_DRAG_TO_SPLIT, true)
             putBoolean(KEY_REMEMBER_SCROLL, false)
             putBoolean(KEY_AUTO_SHOW_KEYBOARD, false)
+            remove("panel_edit_wiggle")
             remove(GRID_ITEMS); remove(GRID_COLS); remove(GRID_ROWS)
             putString(KEY_PANEL_APPS, "")
             putString(KEY_GAME_APPS, "")

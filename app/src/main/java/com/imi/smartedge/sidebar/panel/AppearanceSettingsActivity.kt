@@ -102,6 +102,7 @@ class AppearanceSettingsActivity : AppCompatActivity() {
         binding.featureShowAppNamesSidebar.isChecked = panelPrefs.showAppNamesSidebar
         binding.featureShowAppNamesDrawer.isChecked = panelPrefs.showAppNamesDrawerRaw
         
+        binding.featureEditWiggle.isChecked = panelPrefs.editWiggle
         val grid = PanelGridStore(this).grid
         binding.tvColumnsValue.text = "${grid.columns} × ${grid.rows}"
         binding.tvPickerColumnsValue.text = if (panelPrefs.pickerColumns == 3) "3 Columns (Default)" else "2 Columns"
@@ -366,6 +367,10 @@ class AppearanceSettingsActivity : AppCompatActivity() {
                 .show()
         }
 
+        binding.featureEditWiggle.setOnCheckedChangeListener { _, enabled ->
+            panelPrefs.editWiggle = enabled
+            applyOnly()
+        }
         binding.featureColumns.setOnClickListener { showGridSettings() }
 
         binding.featurePickerColumns.setOnClickListener {
