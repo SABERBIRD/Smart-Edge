@@ -415,4 +415,12 @@
     <string name="btn_remove">Quitar</string>
     <string name="search_no_results">No se encontraron ajustes</string>
     <string name="search_no_results_desc">Prueba buscando términos como gestos, desenfoque, batería o herramientas.</string>
+    <string name="panel_grid_title">Cuadrícula del panel</string>
+    <string name="panel_grid_columns">Columnas</string>
+    <string name="panel_grid_rows">Filas</string>
+    <string name="grid_no_space">No hay celdas libres</string>
+    <string name="grid_no_widget_space">No hay espacio para este widget</string>
+    <string name="grid_widgets">Widgets</string>
+    <string name="grid_system_picker">Abrir el selector de widgets del sistema</string>
+    <string name="grid_overflow">Elementos fuera de la cuadrícula: %1$d</string>
 </resources>

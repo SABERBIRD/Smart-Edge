@@ -11,7 +11,8 @@ import androidx.core.content.edit
  */
 class PanelPreferences(context: Context) {
 
-    private val prefs: SharedPreferences =
+    private val appContext = context.applicationContext
+    internal val prefs: SharedPreferences =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     companion object {
@@ -232,6 +233,9 @@ class PanelPreferences(context: Context) {
         val obj = org.json.JSONObject()
         obj.put("_version", 1)
         obj.put("_app", "SmartEdge")
+        obj.put(GRID_ITEMS, prefs.getString(GRID_ITEMS, "[]"))
+        obj.put(GRID_COLS, prefs.getInt(GRID_COLS, 4))
+        obj.put(GRID_ROWS, prefs.getInt(GRID_ROWS, 7))
 
         // Strings
         val strings = mapOf(
@@ -325,6 +329,9 @@ class PanelPreferences(context: Context) {
         return try {
             val obj = org.json.JSONObject(json)
             prefs.edit {
+                if (obj.has(GRID_ITEMS)) putString(GRID_ITEMS,obj.getString(GRID_ITEMS))
+                if (obj.has(GRID_COLS)) putInt(GRID_COLS,obj.getInt(GRID_COLS).coerceIn(3,6))
+                if (obj.has(GRID_ROWS)) putInt(GRID_ROWS,obj.getInt(GRID_ROWS).coerceIn(4,10))
                 // Strings
                 if (obj.has(KEY_PANEL_APPS)) putString(KEY_PANEL_APPS, obj.getString(KEY_PANEL_APPS))
                 if (obj.has(KEY_GAME_APPS)) putString(KEY_GAME_APPS, obj.getString(KEY_GAME_APPS))
@@ -403,6 +410,7 @@ class PanelPreferences(context: Context) {
     }
 
     fun resetToDefaults() {
+        android.appwidget.AppWidgetHost(appContext,PANEL_HOST_ID).deleteHost()
         prefs.edit(commit = true) {
             putString(KEY_PANEL_SIDE, DEFAULT_SIDE)
             putBoolean(KEY_AUTO_START, DEFAULT_AUTO_START)
@@ -473,6 +481,7 @@ class PanelPreferences(context: Context) {
             putBoolean(KEY_DRAG_TO_SPLIT, true)
             putBoolean(KEY_REMEMBER_SCROLL, false)
             putBoolean(KEY_AUTO_SHOW_KEYBOARD, false)
+            remove(GRID_ITEMS); remove(GRID_COLS); remove(GRID_ROWS)
             putString(KEY_PANEL_APPS, "")
             putString(KEY_GAME_APPS, "")
             putBoolean(KEY_AUTO_HIDE_FULLSCREEN, false)

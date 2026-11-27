@@ -425,4 +425,12 @@
     <string name="btn_remove">Remove</string>
     <string name="search_no_results">No matching settings found</string>
     <string name="search_no_results_desc">Try searching for keywords like gestures, blur, battery, or tools.</string>
+    <string name="panel_grid_title">Panel grid</string>
+    <string name="panel_grid_columns">Columns</string>
+    <string name="panel_grid_rows">Rows</string>
+    <string name="grid_no_space">No free cell</string>
+    <string name="grid_no_widget_space">No space for this widget</string>
+    <string name="grid_widgets">Widgets</string>
+    <string name="grid_system_picker">Open system widget picker</string>
+    <string name="grid_overflow">Items outside the grid: %1$d</string>
 </resources>

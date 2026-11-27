@@ -1,0 +1,101 @@
+package com.imi.smartedge.sidebar.panel
+
+import android.appwidget.AppWidgetHost
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProviderInfo
+import android.content.Context
+import android.os.Build
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.math.ceil
+
+internal const val PANEL_HOST_ID = 0x5E0E
+internal const val GRID_ITEMS = "panel_grid_items"
+internal const val GRID_COLS = "panel_grid_cols"
+internal const val GRID_ROWS = "panel_grid_rows"
+
+internal class PanelGridStore(val context: Context) {
+    private val prefs = PanelPreferences(context)
+    private val storage = prefs.prefs
+    val grid get() = GridPlacement(storage.getInt(GRID_COLS, 4).coerceIn(3,6), storage.getInt(GRID_ROWS,7).coerceIn(4,10))
+    val scale get() = context.getAutoScalingFactor() * prefs.scaleFactor
+    val cellWidth get() = (58 * context.resources.displayMetrics.density * scale).toInt().coerceAtLeast(1)
+    val cellHeight get() = (64 * context.resources.displayMetrics.density * scale).toInt().coerceAtLeast(1)
+
+    fun items(): List<GridItem> {
+        val pinned = prefs.getPanelApps().map { "app:" + it }.distinct()
+        val saved = read(storage.getString(GRID_ITEMS,null))
+        val items = saved.filter { it.widgetId != null || it.key in pinned }.toMutableList()
+        val layout = grid
+        val taken = layout.place(items).values.toMutableList()
+        for (key in pinned) if (items.none { it.key == key }) {
+            val c = layout.free(Cell(0,0),taken) ?: Cell(0,layout.rows + items.size)
+            items.add(GridItem(key,c))
+            taken.add(c)
+        }
+        if (items != saved) save(items)
+        return items
+    }
+
+    fun resize(columns: Int, rows: Int): Int {
+        storage.edit().putInt(GRID_COLS,columns).putInt(GRID_ROWS,rows).apply()
+        val items = items()
+        return items.size-grid.place(items).size
+    }
+
+    fun save(items: List<GridItem>) {
+        val json = JSONArray()
+        for (item in items) json.put(JSONObject().apply {
+            put("key",item.key); put("hc",item.home.x); put("hr",item.home.y)
+            put("w",item.home.w); put("h",item.home.h); put("t",item.priority)
+            if (item.provider.isNotEmpty()) { put("provider",item.provider); put("appWidgetId",item.widgetId) }
+        })
+        storage.edit().putString(GRID_ITEMS,json.toString()).apply()
+    }
+
+    fun addWidget(id: Int, info: AppWidgetProviderInfo): Boolean {
+        val items = items()
+        if (items.any { it.widgetId == id }) return true
+        val bounds = bounds(info)
+        val taken = grid.place(items).values
+        val cell = grid.free(bounds.default,taken) ?: grid.free(bounds.min,taken) ?: return false
+        save(items + GridItem("widget:" + id,cell,System.currentTimeMillis(),info.provider.flattenToString()))
+        return true
+    }
+
+    fun bounds(info: AppWidgetProviderInfo): WidgetBounds {
+        fun cells(px: Int, cell: Int) = ceil(px.toDouble()/cell).toInt().coerceAtLeast(1)
+        fun axis(default: Int, min: Int, max: Int, limit: Int, resizable: Boolean): Triple<Int,Int,Int> {
+            if (!resizable) return Triple(default,default,default)
+            val upper = max.coerceAtMost(limit).coerceAtLeast(min)
+            return Triple(default.coerceIn(min,upper),min,upper)
+        }
+        val modern = Build.VERSION.SDK_INT >= 31
+        val w = if (modern && info.targetCellWidth>0) info.targetCellWidth else cells(info.minWidth,cellWidth)
+        val h = if (modern && info.targetCellHeight>0) info.targetCellHeight else cells(info.minHeight,cellHeight)
+        val x = axis(w,cells(if(info.minResizeWidth>0) info.minResizeWidth else info.minWidth,cellWidth),
+            if(modern && info.maxResizeWidth>0) (info.maxResizeWidth/cellWidth) else grid.columns,grid.columns,
+            info.resizeMode and AppWidgetProviderInfo.RESIZE_HORIZONTAL != 0)
+        val y = axis(h,cells(if(info.minResizeHeight>0) info.minResizeHeight else info.minHeight,cellHeight),
+            if(modern && info.maxResizeHeight>0) (info.maxResizeHeight/cellHeight) else grid.rows,grid.rows,
+            info.resizeMode and AppWidgetProviderInfo.RESIZE_VERTICAL != 0)
+        return WidgetBounds(Cell(0,0,x.first,y.first),Cell(0,0,x.second,y.second),Cell(0,0,x.third,y.third))
+    }
+
+    companion object {
+        fun read(raw: String?): List<GridItem> {
+            val array = runCatching { JSONArray(raw ?: "[]") }.getOrNull() ?: return emptyList()
+            return (0 until array.length()).mapNotNull { i ->
+                val o = array.optJSONObject(i) ?: return@mapNotNull null
+                val key = o.optString("key")
+                val widget = key.startsWith("widget:") && key.substringAfter(':').toIntOrNull()?.let { it>0 } == true
+                if (!widget && !key.startsWith("app:")) return@mapNotNull null
+                GridItem(key,Cell(o.optInt("hc").coerceIn(0,10000),o.optInt("hr").coerceIn(0,10000),
+                    if(widget) o.optInt("w",1).coerceIn(1,6) else 1,if(widget) o.optInt("h",1).coerceIn(1,10) else 1),
+                    o.optLong("t"),o.optString("provider"))
+            }.distinctBy { it.key }
+        }
+    }
+}
+
+internal data class WidgetBounds(val default: Cell,val min: Cell,val max: Cell)
