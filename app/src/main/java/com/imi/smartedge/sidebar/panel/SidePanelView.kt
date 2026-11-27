@@ -43,6 +43,19 @@ class SidePanelView @JvmOverloads constructor(
         get() = binding.panelGrid.host
         set(value) { binding.panelGrid.host = value }
     fun refreshGrid() = binding.panelGrid.display(adapter,navigationStack.isNotEmpty())
+
+    /** Upper bound for the whole panel height while the app list shares the screen with it. */
+    private var heightCapPx: Int? = null
+    fun setHeightCap(px: Int?) {
+        if (heightCapPx == px) return
+        heightCapPx = px
+        updateSideLayout()
+    }
+
+    /** Shows the original "Edit" pencil tile in the grid (while the app list is open). */
+    fun setEditButtonVisible(visible: Boolean) {
+        binding.panelGrid.showEditButton = visible
+    }
     fun setGridEditing(enabled: Boolean) {
         val editing = enabled && navigationStack.isEmpty()
         if (binding.panelGrid.editing == editing) return
@@ -111,7 +124,7 @@ class SidePanelView @JvmOverloads constructor(
     })
 
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
-        if (!binding.panelGrid.editing) gestureDetector.onTouchEvent(ev)
+        if (!binding.panelGrid.editing && !binding.panelGrid.isDragging) gestureDetector.onTouchEvent(ev)
         return super.dispatchTouchEvent(ev)
     }
 
@@ -145,6 +158,8 @@ class SidePanelView @JvmOverloads constructor(
         }
 
         binding.panelGrid.onRemoved = { refreshGrid(); onAppsChanged?.invoke() }
+        binding.panelGrid.onEditClick = { onAddClick?.invoke(true) }
+        binding.panelGrid.scroller = binding.rvPanelApps
         binding.rvPanelApps.setOnScrollChangeListener { _, _, y, _, _ ->
             if (panelPrefs.rememberScroll && !binding.panelGrid.editing) panelPrefs.lastSidebarScroll = y
         }
@@ -380,8 +395,10 @@ class SidePanelView @JvmOverloads constructor(
 
         // Apply dynamic height using ConstraintLayout's max-height constraint instead of brittle manual item height guessing
         val rvLp = binding.rvPanelApps.layoutParams
-        val maxRvHeightPx = context.dpToPx((targetRvHeightDp * scale).toInt())
-        binding.panelGrid.editHeightLimit = maxRvHeightPx
+        var maxRvHeightPx = context.dpToPx((targetRvHeightDp * scale).toInt())
+        heightCapPx?.let { cap ->
+            maxRvHeightPx = minOf(maxRvHeightPx, (cap - context.dpToPx(nonAppHeightDp.toInt())).coerceAtLeast(store.cellHeight))
+        }
         
         val constraintSet = androidx.constraintlayout.widget.ConstraintSet()
         constraintSet.clone(binding.panelCard)

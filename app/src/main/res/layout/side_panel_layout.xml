@@ -53,8 +53,17 @@
         app:layout_constraintVertical_bias="0.0"
         app:layout_constraintTop_toTopOf="parent"
         app:layout_constraintBottom_toTopOf="@id/toolsContainer"  >
-        <com.imi.smartedge.sidebar.panel.PanelGridLayout
-            android:id="@+id/panelGrid" android:layout_width="match_parent" android:layout_height="wrap_content" />
+        <!-- Scrolls sideways only when the chosen column count is wider than the screen. -->
+        <HorizontalScrollView
+            android:id="@+id/panelHScroll"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:fillViewport="true"
+            android:overScrollMode="never"
+            android:scrollbars="none">
+            <com.imi.smartedge.sidebar.panel.PanelGridLayout
+                android:id="@+id/panelGrid" android:layout_width="match_parent" android:layout_height="wrap_content" />
+        </HorizontalScrollView>
     </ScrollView>
 
     <!-- Tools Section -->

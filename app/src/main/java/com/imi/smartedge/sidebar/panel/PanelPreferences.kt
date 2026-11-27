@@ -240,7 +240,6 @@ class PanelPreferences(context: Context) {
         obj.put("panel_edit_wiggle", editWiggle)
         obj.put(GRID_ITEMS, prefs.getString(GRID_ITEMS, "[]"))
         obj.put(GRID_COLS, prefs.getInt(GRID_COLS, 4))
-        obj.put(GRID_ROWS, prefs.getInt(GRID_ROWS, 7))
 
         // Strings
         val strings = mapOf(
@@ -336,8 +335,7 @@ class PanelPreferences(context: Context) {
             prefs.edit {
                 if (obj.has("panel_edit_wiggle")) putBoolean("panel_edit_wiggle",obj.getBoolean("panel_edit_wiggle"))
                 if (obj.has(GRID_ITEMS)) putString(GRID_ITEMS,obj.getString(GRID_ITEMS))
-                if (obj.has(GRID_COLS)) putInt(GRID_COLS,obj.getInt(GRID_COLS).coerceIn(3,6))
-                if (obj.has(GRID_ROWS)) putInt(GRID_ROWS,obj.getInt(GRID_ROWS).coerceIn(4,10))
+                if (obj.has(GRID_COLS)) putInt(GRID_COLS,obj.getInt(GRID_COLS).coerceIn(1,GRID_MAX_COLUMNS))
                 // Strings
                 if (obj.has(KEY_PANEL_APPS)) putString(KEY_PANEL_APPS, obj.getString(KEY_PANEL_APPS))
                 if (obj.has(KEY_GAME_APPS)) putString(KEY_GAME_APPS, obj.getString(KEY_GAME_APPS))

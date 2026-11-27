@@ -2,28 +2,47 @@ package com.imi.smartedge.sidebar.panel
 
 import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetManager
+import android.content.ClipData
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.util.AttributeSet
+import android.view.ContextThemeWrapper
 import android.view.HapticFeedbackConstants
+import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.ScrollView
+import android.widget.TextView
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+/**
+ * Pinned-apps grid of the side panel. Rows are unbounded and scroll inside [scroller]; in edit
+ * mode one fully empty row is always shown below the content so it can grow. Long-press drags
+ * items in any mode; dragging an app out of the panel hands it to the system drag-to-split.
+ */
 class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayout(context, attrs) {
     private val store = PanelGridStore(context)
     private val prefs = PanelPreferences(context)
     private val manager = AppWidgetManager.getInstance(context)
     var host: AppWidgetHost? = null
     var onRemoved: (() -> Unit)? = null
+    var onEditClick: (() -> Unit)? = null
+    /** Vertical scroller hosting this grid, used for auto-scroll while dragging. */
+    var scroller: ScrollView? = null
     private val views = linkedMapOf<String, View>()
+    private val apps = mutableMapOf<String, AppInfo>()
     private var items = emptyList<GridItem>()
     private var positions: Map<String, Cell> = emptyMap()
     private var selected: String? = null
@@ -36,8 +55,11 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
     private var targetValid = false
     private var preview: Map<String, Cell>? = null
     private var moving = false
+    private var dragArmed = false
+    private var gestureRows = 0
     private var folder = false
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var editView: View? = null
 
     private enum class Edge {
         MOVE,
@@ -48,11 +70,24 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
         REMOVE,
     }
 
+    val isDragging
+        get() = dragArmed || moving
+
     var editing = false
         set(value) {
             field = value
             resetGesture()
             selected = null
+            requestLayout()
+            invalidate()
+        }
+
+    /** The original "Edit" pencil tile, shown after the last item while the app list is open. */
+    var showEditButton = false
+        set(value) {
+            if (field == value) return
+            field = value
+            editView?.visibility = if (value && !folder) View.VISIBLE else View.GONE
             requestLayout()
             invalidate()
         }
@@ -63,17 +98,8 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
     private val cw
         get() = (width.toFloat() / cols).coerceAtLeast(1f)
 
-    var editHeightLimit = Int.MAX_VALUE
-        set(value) {
-            if (field == value) return
-            field = value
-            if (editing) requestLayout()
-        }
-
     private val ch
-        get() = if (editing && !folder) {
-            minOf(store.cellHeight, (editHeightLimit / store.grid.rows).coerceAtLeast(1))
-        } else store.cellHeight
+        get() = store.cellHeight
 
     private fun dp(v: Int) = context.dpToPx(v).toFloat()
 
@@ -81,14 +107,32 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
         if (prefs.hapticEnabled) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
     }
 
+    private val longPress = Runnable {
+        val key = pressed ?: return@Runnable
+        dragArmed = true
+        edge = Edge.MOVE
+        gestureRows = displayRows()
+        parent?.requestDisallowInterceptTouchEvent(true)
+        if (prefs.hapticEnabled) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        views[key]?.apply {
+            scaleX = 1.06f
+            scaleY = 1.06f
+            translationZ = dp(6)
+        }
+        requestLayout()
+        invalidate()
+    }
+
     fun display(adapter: PanelAppsAdapter, inFolder: Boolean) {
         resetGesture()
         folder = inFolder
-        val apps = adapter.currentList
-        val appIndices = apps.withIndex().associate { "app:" + it.value.identifier to it.index }
+        val list = adapter.currentList
+        val appIndices = list.withIndex().associate { "app:" + it.value.identifier to it.index }
+        apps.clear()
+        list.forEach { apps["app:" + it.identifier] = it }
         val saved = if (folder) emptyList() else store.items()
         val available = saved.filter { it.widgetId != null || it.key in appIndices }.toMutableList()
-        val synthetic = apps.filter { app -> available.none { it.key == "app:" + app.identifier } }
+        val synthetic = list.filter { app -> available.none { it.key == "app:" + app.identifier } }
         val taken = store.grid.place(available).values.toMutableList()
         for (app in synthetic) {
             val next =
@@ -113,6 +157,11 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
                         .onCreateViewHolder(this, adapter.getItemViewType(index))
                         .also { adapter.onBindViewHolder(it, index) }
                         .itemView
+                        .apply {
+                            // The grid owns long-press: it drags, and hands off to split-screen.
+                            setOnLongClickListener(null)
+                            isLongClickable = false
+                        }
                 } else {
                     val info = manager.getAppWidgetInfo(id) ?: continue
                     if (info.provider.flattenToString() != item.provider) continue
@@ -131,14 +180,44 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
             addView(view)
             if (id != null) updateOptions(id, cell)
         }
+        val edit = editView ?: createEditView().also { editView = it }
+        edit.visibility = if (showEditButton && !folder) View.VISIBLE else View.GONE
+        addView(edit)
         requestLayout()
         invalidate()
     }
 
+    private fun createEditView(): View {
+        val view = LayoutInflater.from(context).inflate(R.layout.item_panel_add, this, false)
+        val scale = store.scale
+        view.findViewById<ImageView>(R.id.ivAddIcon)?.let { icon ->
+            icon.layoutParams =
+                icon.layoutParams.apply {
+                    width = (context.dpToPx(40) * scale).toInt()
+                    height = (context.dpToPx(40) * scale).toInt()
+                }
+            icon.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#4DFFFFFF"))
+            val tint =
+                if (prefs.useCustomAccent)
+                    runCatching { Color.parseColor(prefs.accentColor) }.getOrDefault(Color.WHITE)
+                else Color.WHITE
+            icon.imageTintList = ColorStateList.valueOf(tint)
+        }
+        view.findViewById<TextView>(R.id.tvEdit)?.let { label ->
+            label.visibility = if (prefs.showAppNames) View.VISIBLE else View.GONE
+            label.textSize = 11f * scale
+        }
+        view.contentDescription = context.getString(R.string.picker_btn_edit)
+        view.setOnClickListener {
+            if (prefs.hapticEnabled) it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            SpringAnimator.scalePulse(it)
+            onEditClick?.invoke()
+        }
+        return view
+    }
+
     private fun updateOptions(id: Int, c: Cell) {
         val density = resources.displayMetrics.density
-        // Report the real on-screen cell width once laid out; height uses the non-edit cell
-        // height because edit mode compresses rows to fit the viewport.
         val cellW = if (width > 0) cw else store.cellWidth.toFloat()
         val w = (c.w * cellW / density).roundToInt()
         val h = (c.h * store.cellHeight / density).roundToInt()
@@ -172,10 +251,37 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
 
     fun rowOf(identifier: String) = positions["app:" + identifier]?.y ?: 0
 
+    private fun usedRows(map: Map<String, Cell>) = map.values.maxOfOrNull { it.y + it.h } ?: 0
+
+    /** Cell for the pencil tile: right after the last item, like the original list. */
+    private fun editCell(): Cell? {
+        if (!showEditButton || folder) return null
+        val map = preview ?: positions
+        val rows = usedRows(map)
+        if (rows == 0) return Cell(0, 0)
+        val lastRow = rows - 1
+        val taken = map.values
+        val after = taken.filter { lastRow in it.y until it.y + it.h }.maxOfOrNull { it.x + it.w } ?: 0
+        for (x in after until cols) {
+            val c = Cell(x, lastRow)
+            if (taken.none(c::intersects)) return c
+        }
+        return Cell(0, rows)
+    }
+
+    private fun displayRows(): Int {
+        if (folder) return (items.size + cols - 1) / cols
+        val map = preview ?: positions
+        val content = maxOf(usedRows(map), editCell()?.let { it.y + 1 } ?: 0)
+        val spare = if (editing || isDragging) 1 else 0
+        return maxOf(1, content + spare, if (isDragging) gestureRows else 0)
+    }
+
     override fun onMeasure(widthSpec: Int, heightSpec: Int) {
-        val w = MeasureSpec.getSize(widthSpec)
-        val rows = if (folder) (items.size + cols - 1) / cols else store.grid.rows
-        setMeasuredDimension(w, rows * ch)
+        val available = MeasureSpec.getSize(widthSpec)
+        // Wider than the panel: the grid keeps its cell size and scrolls horizontally.
+        val w = if (folder) available else maxOf(available, cols * store.cellWidth)
+        setMeasuredDimension(w, displayRows() * ch)
         for ((key, v) in views) {
             val c = (preview ?: positions)[key] ?: continue
             v.measure(
@@ -183,6 +289,10 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
                 MeasureSpec.makeMeasureSpec(c.h * ch, MeasureSpec.EXACTLY),
             )
         }
+        editView?.measure(
+            MeasureSpec.makeMeasureSpec(w / cols, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(ch, MeasureSpec.EXACTLY),
+        )
     }
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
@@ -200,30 +310,69 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
                 v.animate().translationX(0f).translationY(0f).setDuration(220).start()
             }
         }
+        val edit = editView ?: return
+        val c = editCell()
+        if (c == null) {
+            edit.layout(0, 0, 0, 0)
+            return
+        }
+        val x = (c.x * cw).roundToInt()
+        edit.layout(x, c.y * ch, x + edit.measuredWidth, c.y * ch + edit.measuredHeight)
     }
 
-    override fun onInterceptTouchEvent(ev: MotionEvent) = editing && !folder
+    private fun keyAt(x: Float, y: Float) =
+        positions.entries
+            .firstOrNull { (_, c) ->
+                x >= c.x * cw && x < (c.x + c.w) * cw && y >= c.y * ch && y < (c.y + c.h) * ch
+            }
+            ?.key
+
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        if (folder) return false
+        if (editing) return true
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                removeCallbacks(longPress)
+                dragArmed = false
+                startX = ev.x
+                startY = ev.y
+                pressed = keyAt(ev.x, ev.y)
+                startCell = positions[pressed]
+                edge = Edge.MOVE
+                if (pressed != null) postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
+                // Let widgets (lists, notes) scroll their own content instead of the panel.
+                if (pressed?.startsWith("widget:") == true) parent?.requestDisallowInterceptTouchEvent(true)
+            }
+            MotionEvent.ACTION_MOVE ->
+                if (!dragArmed && maxOf(abs(ev.x - startX), abs(ev.y - startY)) >
+                        ViewConfiguration.get(context).scaledTouchSlop
+                ) removeCallbacks(longPress)
+            MotionEvent.ACTION_UP,
+            MotionEvent.ACTION_CANCEL -> {
+                removeCallbacks(longPress)
+                if (dragArmed) {
+                    // Long-pressed and released without moving: nothing to commit.
+                    resetGesture()
+                    return true
+                }
+                pressed = null
+                startCell = null
+            }
+        }
+        return dragArmed
+    }
 
     override fun onTouchEvent(ev: MotionEvent): Boolean {
-        if (!editing || folder) return super.onTouchEvent(ev)
+        if (folder || (!editing && !dragArmed)) return super.onTouchEvent(ev)
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 parent.requestDisallowInterceptTouchEvent(true)
                 startX = ev.x
                 startY = ev.y
+                gestureRows = displayRows()
                 val active = selected
                 val resize = active?.let { handleAt(it, ev.x, ev.y) }
-                pressed =
-                    if (resize != null) active
-                    else
-                        positions.entries
-                            .firstOrNull { (_, c) ->
-                                ev.x >= c.x * cw &&
-                                    ev.x < (c.x + c.w) * cw &&
-                                    ev.y >= c.y * ch &&
-                                    ev.y < (c.y + c.h) * ch
-                            }
-                            ?.key
+                pressed = if (resize != null) active else keyAt(ev.x, ev.y)
                 startCell = positions[pressed]
                 val c = startCell
                 edge =
@@ -234,47 +383,120 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
                         else -> Edge.MOVE
                     }
             }
-            MotionEvent.ACTION_MOVE -> move(ev.x, ev.y)
-            MotionEvent.ACTION_UP -> {
-                val key = pressed
-                if (key != null) {
-                    if (moving || edge != Edge.REMOVE) move(ev.x, ev.y)
-                    if (moving) {
-                        val c = preview?.get(key)
-                        if (c != null && c != startCell) {
-                            val all = store.items()
-                            val source = all.find { it.key == key } ?: items.firstOrNull { it.key == key }
-                            if (source != null)
-                                store.save(
-                                    all.filterNot { it.key == key } +
-                                        source.copy(home = c, priority = System.currentTimeMillis())
-                                )
-                            key.removePrefix("widget:").toIntOrNull()?.let { updateOptions(it, c) }
-                        }
-                        if (key.startsWith("widget:")) selected = key
-                        haptic()
-                    } else if (edge == Edge.REMOVE) {
-                        val item = items.firstOrNull { it.key == key }
-                        if (item == null) {
-                            resetGesture()
-                            invalidate()
-                            return true
-                        }
-                        if (key == "app:smartedge.tool.tools") prefs.showToolsPanelButton = false
-                        item.widgetId?.let { host?.deleteAppWidgetId(it) }
-                        if (item.widgetId == null) prefs.removeApp(key.removePrefix("app:"))
-                        store.save(store.items().filter { it.key != key })
-                        selected = null
-                    } else selected = key.takeIf { it.startsWith("widget:") }
-                } else selected = null
-                val refresh = moving || edge == Edge.REMOVE
-                resetGesture()
-                if (refresh) onRemoved?.invoke()
-                invalidate()
+            MotionEvent.ACTION_MOVE -> {
+                if (!editing && handOffToSplit(ev)) return true
+                move(ev.x, ev.y)
             }
+            MotionEvent.ACTION_UP -> finish(ev)
             MotionEvent.ACTION_CANCEL -> resetGesture()
         }
         return true
+    }
+
+    private fun finish(ev: MotionEvent) {
+        val key = pressed
+        if (key == null) {
+            val c = editCell()
+            val tapped =
+                editing && c != null && ev.x >= c.x * cw && ev.x < (c.x + 1) * cw &&
+                    ev.y >= c.y * ch && ev.y < (c.y + 1) * ch
+            selected = null
+            resetGesture()
+            if (tapped) onEditClick?.invoke()
+            return
+        }
+        if (moving || edge != Edge.REMOVE) move(ev.x, ev.y)
+        var refresh = false
+        if (moving) {
+            val c = preview?.get(key)
+            // A move preview exists only while valid; a resize keeps its last size that fit.
+            if (c != null && c != startCell) {
+                val all = store.items()
+                val source = all.find { it.key == key } ?: items.firstOrNull { it.key == key }
+                if (source != null)
+                    store.save(
+                        all.filterNot { it.key == key } +
+                            source.copy(home = c, priority = System.currentTimeMillis())
+                    )
+                key.removePrefix("widget:").toIntOrNull()?.let { updateOptions(it, c) }
+                refresh = true
+            }
+            if (editing && key.startsWith("widget:")) selected = key
+            haptic()
+        } else if (editing) {
+            // In edit mode a tap on an app (or on any ×) asks before unpinning, like the original.
+            if (edge == Edge.REMOVE || !key.startsWith("widget:")) confirmRemove(key)
+            else selected = key
+        }
+        resetGesture()
+        if (refresh) onRemoved?.invoke()
+        invalidate()
+    }
+
+    private fun confirmRemove(key: String) {
+        val item = items.firstOrNull { it.key == key } ?: return
+        val title =
+            item.widgetId?.let { id ->
+                manager.getAppWidgetInfo(id)?.loadLabel(context.packageManager)
+            } ?: apps[key]?.appName ?: ""
+        val remove = {
+            if (key == "app:smartedge.tool.tools") prefs.showToolsPanelButton = false
+            item.widgetId?.let { host?.deleteAppWidgetId(it) }
+            if (item.widgetId == null) prefs.removeApp(key.removePrefix("app:"))
+            store.save(store.items().filter { it.key != key })
+            if (selected == key) selected = null
+            onRemoved?.invoke()
+        }
+        try {
+            val dialog =
+                MaterialAlertDialogBuilder(ContextThemeWrapper(context, R.style.Theme_SidePanel_M3))
+                    .setTitle(title)
+                    .setMessage(R.string.dialog_remove_app_msg)
+                    .setPositiveButton(R.string.btn_remove) { _, _ -> remove() }
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .create()
+            @Suppress("DEPRECATION")
+            dialog.window?.setType(
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                else WindowManager.LayoutParams.TYPE_SYSTEM_ALERT
+            )
+            dialog.show()
+        } catch (e: Exception) {
+            remove()
+        }
+    }
+
+    /** Dragging an app sideways out of the panel starts the original drag-to-split. */
+    private fun handOffToSplit(ev: MotionEvent): Boolean {
+        val key = pressed ?: return false
+        val app = apps[key] ?: return false
+        if (!prefs.dragToSplit || app.type != AppInfo.Type.APP) return false
+        val frame = scroller ?: this
+        val location = IntArray(2)
+        frame.getLocationOnScreen(location)
+        if (ev.rawX >= location[0] && ev.rawX <= location[0] + frame.width) return false
+        val view = views[key] ?: return false
+        resetGesture()
+        val shadow = View.DragShadowBuilder(view.findViewById<ImageView>(R.id.ivAppIcon) ?: view)
+        val clip = ClipData.newPlainText("pkg", app.packageName)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            view.startDragAndDrop(clip, shadow, app.packageName, 0)
+        } else {
+            @Suppress("DEPRECATION") view.startDrag(clip, shadow, app.packageName, 0)
+        }
+        return true
+    }
+
+    private fun autoScroll(y: Float) {
+        val sv = scroller ?: return
+        val top = sv.scrollY.toFloat()
+        val bottom = top + sv.height
+        val zone = dp(40)
+        when {
+            y < top + zone && sv.canScrollVertically(-1) -> sv.scrollBy(0, -dp(12).toInt())
+            y > bottom - zone && sv.canScrollVertically(1) -> sv.scrollBy(0, dp(12).toInt())
+        }
     }
 
     private fun move(x: Float, y: Float) {
@@ -287,8 +509,10 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
             return
         if (!moving) {
             moving = true
+            gestureRows = maxOf(gestureRows, displayRows())
             haptic()
         }
+        autoScroll(y)
         val ix = (dx / cw).roundToInt()
         val iy = (dy / ch).roundToInt()
         val target =
@@ -301,19 +525,26 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
             }
         val resize = edge != Edge.MOVE
         val inside = x >= 0 && x < width && y >= 0 && y < height
+        // Items may go into the spare empty row; that row then becomes content and a new one appears.
+        val withinRows = target.y >= 0 && target.y + target.h <= gestureRows
         val limits = if (resize) bounds(key) else null
         val valid =
-            if (resize) {
-                limits != null &&
-                    target.w in limits.min.w..limits.max.w &&
-                    target.h in limits.min.h..limits.max.h
-            } else inside
+            withinRows &&
+                if (resize) {
+                    limits != null &&
+                        target.w in limits.min.w..limits.max.w &&
+                        target.h in limits.min.h..limits.max.h
+                } else inside
         val solution = if (valid) store.grid.solve(items, key, target, positions.keys) else null
         targetValid = solution != null
         // Keep the last size that fit while the handle moves past a limit or hits an obstacle.
         if (!resize || solution != null) preview = solution
         if (lastTarget != target) haptic()
         lastTarget = target
+        if (solution != null) {
+            val grown = usedRows(solution) + 1
+            if (grown > gestureRows) gestureRows = grown
+        }
         if (!resize)
             views[key]?.let { v ->
                 val base = preview?.get(key) ?: c
@@ -328,6 +559,7 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
     }
 
     private fun resetGesture() {
+        removeCallbacks(longPress)
         views.values.forEach { v ->
             v.animate().cancel()
             v.translationX = 0f
@@ -338,10 +570,12 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
         }
         pressed = null
         moving = false
+        dragArmed = false
         preview = null
         lastTarget = null
         targetValid = false
         startCell = null
+        gestureRows = 0
         parent?.requestDisallowInterceptTouchEvent(false)
         requestLayout()
         invalidate()
@@ -382,7 +616,7 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
 
     override fun drawChild(canvas: Canvas, child: View, drawingTime: Long): Boolean {
         if (!editing || folder || !prefs.editWiggle || !android.animation.ValueAnimator.areAnimatorsEnabled()
-            || child === views[selected] || child === views[pressed]) {
+            || child === editView || child === views[selected] || child === views[pressed]) {
             return super.drawChild(canvas, child, drawingTime)
         }
         val phase = (drawingTime % 320) * (2 * Math.PI / 320) + indexOfChild(child)
@@ -396,12 +630,13 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
     }
 
     override fun dispatchDraw(canvas: Canvas) {
-        if (editing && !folder) {
+        val showCells = (editing || isDragging) && !folder
+        if (showCells) {
             paint.color = 0x24FFFFFF
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = dp(1)
             paint.pathEffect = DashPathEffect(floatArrayOf(dp(4), dp(3)), 0f)
-            for (y in 0 until store.grid.rows) for (x in 0 until cols) canvas.drawRoundRect(
+            for (y in 0 until displayRows()) for (x in 0 until cols) canvas.drawRoundRect(
                 x * cw + 2,
                 y * ch + 2f,
                 (x + 1) * cw - 2,
@@ -413,23 +648,24 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
             paint.pathEffect = null
         }
         super.dispatchDraw(canvas)
-        if (!editing || folder) return
-        for ((key, c) in preview ?: positions) {
-            if (key !in views) continue
-            val x = c.x * cw + dp(10)
-            val y = c.y * ch + dp(10)
-            paint.style = Paint.Style.FILL
-            paint.color = 0xff3a3d45.toInt()
-            canvas.drawCircle(x, y, dp(9), paint)
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = dp(1)
-            paint.color = 0x40FFFFFF
-            canvas.drawCircle(x, y, dp(9), paint)
-            paint.color = Color.WHITE
-            canvas.drawLine(x - dp(3), y - dp(3), x + dp(3), y + dp(3), paint)
-            canvas.drawLine(x + dp(3), y - dp(3), x - dp(3), y + dp(3), paint)
-        }
-        val target = lastTarget ?: (preview ?: positions)[selected] ?: return
+        if (!showCells) return
+        if (editing)
+            for ((key, c) in preview ?: positions) {
+                if (key !in views) continue
+                val x = c.x * cw + dp(10)
+                val y = c.y * ch + dp(10)
+                paint.style = Paint.Style.FILL
+                paint.color = 0xff3a3d45.toInt()
+                canvas.drawCircle(x, y, dp(9), paint)
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = dp(1)
+                paint.color = 0x40FFFFFF
+                canvas.drawCircle(x, y, dp(9), paint)
+                paint.color = Color.WHITE
+                canvas.drawLine(x - dp(3), y - dp(3), x + dp(3), y + dp(3), paint)
+                canvas.drawLine(x + dp(3), y - dp(3), x - dp(3), y + dp(3), paint)
+            }
+        val target = (if (moving) lastTarget else null) ?: (preview ?: positions)[selected] ?: return
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = dp(2)
         paint.color =
@@ -447,7 +683,7 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
             dp(12),
             paint,
         )
-        if (!moving)
+        if (!moving && editing)
             selected?.let { key ->
                 paint.style = Paint.Style.FILL
                 handles(key, target).values.forEach { (x, y) ->

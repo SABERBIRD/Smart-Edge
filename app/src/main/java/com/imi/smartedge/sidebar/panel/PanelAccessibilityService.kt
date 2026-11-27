@@ -13,6 +13,7 @@ class PanelAccessibilityService : AccessibilityService() {
     private lateinit var panelPrefs: PanelPreferences
     private var lastImmersiveState = false
     private var lastPackageName: String? = null
+    private var appUnderPanel: String? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -223,7 +224,12 @@ class PanelAccessibilityService : AccessibilityService() {
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             val packageName = event.packageName?.toString() ?: return
             if (packageName == lastPackageName) return
+            val previousPackage = lastPackageName
             lastPackageName = packageName
+            val ownPackage = applicationContext.packageName
+            // Opening the panel focuses our overlay; remember the app underneath it. When that
+            // same app regains focus (e.g. its keyboard re-shows) the panel must stay open.
+            if (packageName == ownPackage) appUnderPanel = previousPackage
 
             val className = event.className?.toString() ?: ""
             
@@ -239,7 +245,7 @@ class PanelAccessibilityService : AccessibilityService() {
             
             val isSystemPkg = packageName == "android" || packageName == "com.android.systemui"
             
-            if (packageName != "com.imi.smartedge.sidebar.panel" && packageName != imePackage) {
+            if (packageName != ownPackage && packageName != imePackage) {
                 if (panelPrefs.serviceEnabled) {
                     if (!isSystemPkg) {
                         try {
@@ -248,10 +254,13 @@ class PanelAccessibilityService : AccessibilityService() {
                             }
                         } catch (e: Exception) {}
 
-                        val closeIntent = Intent(this, FloatingPanelService::class.java).apply {
-                            action = FloatingPanelService.ACTION_CLOSE_PANEL
+                        if (packageName != appUnderPanel) {
+                            val closeIntent = Intent(this, FloatingPanelService::class.java).apply {
+                                action = FloatingPanelService.ACTION_CLOSE_PANEL
+                            }
+                            startService(closeIntent)
                         }
-                        startService(closeIntent)
+                        appUnderPanel = null
                     }
 
                     // Notify service to update home visibility and game mode state based on new foreground package

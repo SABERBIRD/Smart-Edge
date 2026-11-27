@@ -1036,7 +1036,8 @@ class FloatingPanelService : Service() {
             if (isPickerOpen) {
                 isPickerOpen = false
                 pickerPanelView?.setEditMode(false)
-                sidePanelView?.apply { scaleX=1f;scaleY=1f;translationY=0f;setGridEditing(false) }
+                sidePanelView?.setGridEditing(false)
+                restorePanelLayout()
                 pickerPanelView?.visibility = View.GONE
             }
             sidePanelView?.visibility = View.GONE
@@ -1120,6 +1121,7 @@ class FloatingPanelService : Service() {
         if (isPickerOpen) return
         isPickerOpen = true
         sidePanelView?.animatePickerToggle(true)
+        sidePanelView?.setEditButtonVisible(true)
         pickerPanelView?.let { picker ->
             picker.setEditMode(enableEditMode)
             picker.resetSearch()
@@ -1141,51 +1143,62 @@ class FloatingPanelService : Service() {
         }
     }
 
+    /**
+     * While the app list is open the pinned grid takes the top half of the screen and the list the
+     * bottom half, both scrollable, so the grid has room to be arranged.
+     */
     private fun positionPicker(picker: AppPickerPanelView, right: Boolean) {
         val panel = sidePanelView ?: return
         val screen = resources.displayMetrics
         val width = rootLayout?.width?.takeIf { it > 0 } ?: screen.widthPixels
         val height = rootLayout?.height?.takeIf { it > 0 } ?: screen.heightPixels
         val inset = dpToPx(8)
-        val gap = dpToPx(panelPrefs.pickerGap.coerceIn(0,36))
-        val sideWidth = panel.panelPixelWidth + dpToPx(12)
-        val stacked = width < sideWidth + dpToPx(240) + gap + inset
-        val desiredWidth = dpToPx(if (panelPrefs.pickerColumns == 3) 256 else 220)
-        val params = android.widget.FrameLayout.LayoutParams(desiredWidth.coerceAtMost(width-2*inset),
-            android.widget.FrameLayout.LayoutParams.WRAP_CONTENT)
+        val side = dpToPx(12)
+        fun systemBar(name: String) = resources.getIdentifier(name, "dimen", "android")
+            .takeIf { it != 0 }?.let { resources.getDimensionPixelSize(it) } ?: 0
+        val top = systemBar("status_bar_height") + inset
+        val bottom = systemBar("navigation_bar_height") + inset
+        val half = ((height - top - bottom - inset) / 2).coerceAtLeast(dpToPx(160))
         val edge = if (right) Gravity.END else Gravity.START
-        var maxHeight = dpToPx(panelPrefs.pickerMaxHeight)
-        if (stacked) {
-            val scale = minOf(.76f, height * .52f / panel.panelPixelHeight.coerceAtLeast(1))
-            panel.pivotX = if (right) panel.width.toFloat() else 0f
-            panel.pivotY = panel.height/2f
-            panel.scaleX = scale
-            panel.scaleY = scale
-            val scaledHeight = (panel.panelPixelHeight * scale).toInt()
-            panel.translationY = (inset + scaledHeight/2 - height/2).toFloat()
-            params.gravity = Gravity.TOP or edge
-            params.topMargin = scaledHeight + 2*inset
-            if(right) params.marginEnd=inset else params.marginStart=inset
-            maxHeight = minOf(maxHeight,height-params.topMargin-inset)
-        } else {
-            panel.scaleX=1f
-            panel.scaleY=1f
-            panel.translationY=0f
-            val margin = sideWidth+gap
-            params.gravity = Gravity.CENTER_VERTICAL or edge
-            params.width = minOf(params.width,width-margin-inset)
-            if(right) params.marginEnd=margin else params.marginStart=margin
+
+        (panel.layoutParams as? android.widget.FrameLayout.LayoutParams)?.let { lp ->
+            lp.height = half
+            lp.gravity = Gravity.TOP or edge
+            lp.topMargin = top
+            panel.layoutParams = lp
         }
-        picker.layoutParams=params
+        panel.setHeightCap(half)
+
+        val desiredWidth = dpToPx(if (panelPrefs.pickerColumns == 3) 256 else 220)
+        val params = android.widget.FrameLayout.LayoutParams(
+            maxOf(desiredWidth, panel.panelPixelWidth).coerceAtMost(width - 2 * side), half)
+        params.gravity = Gravity.BOTTOM or edge
+        params.bottomMargin = bottom
+        if (right) params.marginEnd = side else params.marginStart = side
+        picker.layoutParams = params
+        picker.setFixedHeight(half)
         picker.updateColumns()
-        picker.setMaxRecyclerViewHeight((maxHeight-dpToPx(146)).coerceAtLeast(dpToPx(48)))
+    }
+
+    /** Puts the panel back to its normal, vertically centred place after the app list closes. */
+    private fun restorePanelLayout() {
+        val panel = sidePanelView ?: return
+        (panel.layoutParams as? android.widget.FrameLayout.LayoutParams)?.let { lp ->
+            lp.height = android.widget.FrameLayout.LayoutParams.MATCH_PARENT
+            lp.gravity = (if (isPanelOpenedFromRight) Gravity.END else Gravity.START) or Gravity.CENTER_VERTICAL
+            lp.topMargin = 0
+            panel.layoutParams = lp
+        }
+        panel.setHeightCap(null)
+        panel.setEditButtonVisible(false)
     }
 
     private fun closePicker() {
         if (!isPickerOpen) return
         isPickerOpen = false
         sidePanelView?.animatePickerToggle(false)
-        sidePanelView?.apply { scaleX=1f;scaleY=1f;translationY=0f;setGridEditing(false) }
+        sidePanelView?.setGridEditing(false)
+        restorePanelLayout()
         pickerPanelView?.let { picker ->
             picker.setEditMode(false)
             picker.invalidateAppList()

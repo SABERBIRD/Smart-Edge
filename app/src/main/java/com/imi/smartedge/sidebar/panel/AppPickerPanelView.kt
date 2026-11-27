@@ -154,7 +154,9 @@ class AppPickerPanelView @JvmOverloads constructor(
 
         gestureDetector = android.view.GestureDetector(context, object : android.view.GestureDetector.SimpleOnGestureListener() {
             override fun onFling(e1: android.view.MotionEvent?, e2: android.view.MotionEvent, velocityX: Float, velocityY: Float): Boolean {
-                val canScrollUp = rvPickerGrid.canScrollVertically(-1)
+                // The widget tab scrolls its own list; only close when that list is at the top.
+                val list: View = if (widgetsVisible) findViewById(R.id.widgetScroll) else rvPickerGrid
+                val canScrollUp = list.canScrollVertically(-1)
                 if (!canScrollUp && velocityY > 800f) {
                     onClose?.invoke()
                     return true
@@ -282,8 +284,27 @@ class AppPickerPanelView @JvmOverloads constructor(
         updatePickerHeight()
     }
 
+    private var fixedHeight = false
+
+    /**
+     * Gives the picker an exact height (the bottom half of the screen). The list then fills
+     * whatever the header, notifications row and tabs leave, so no rows get cut off.
+     */
+    fun setFixedHeight(px: Int?) {
+        fixedHeight = px != null
+        pickerPanelCard.layoutParams = pickerPanelCard.layoutParams.apply {
+            height = if (px != null) ViewGroup.LayoutParams.MATCH_PARENT else ViewGroup.LayoutParams.WRAP_CONTENT
+        }
+        for (list in listOf<View>(rvPickerGrid, findViewById(R.id.widgetScroll))) {
+            val lp = list.layoutParams as LinearLayout.LayoutParams
+            lp.height = if (px != null) 0 else ViewGroup.LayoutParams.WRAP_CONTENT
+            lp.weight = if (px != null) 1f else 0f
+            list.layoutParams = lp
+        }
+    }
+
     private fun updatePickerHeight() {
-        if (lastMaxPx == -1) return
+        if (lastMaxPx == -1 || fixedHeight) return
         
         val lp = rvPickerGrid.layoutParams
         
@@ -429,6 +450,7 @@ class AppPickerPanelView @JvmOverloads constructor(
             widgetProviders = android.appwidget.AppWidgetManager.getInstance(context).installedProviders
                 .sortedBy { it.loadLabel(context.packageManager) }
             renderWidgets(etSearch.text.toString())
+            findViewById<View>(R.id.widgetScroll).scrollTo(0, 0)
         } else filter(etSearch.text.toString())
     }
 
@@ -462,6 +484,7 @@ class AppPickerPanelView @JvmOverloads constructor(
         systemRow.setOnClickListener { WidgetBindActivity.launch(context,null) }
         list.addView(systemRow)
         val scroll=findViewById<View>(R.id.widgetScroll)
+        if (fixedHeight) return
         scroll.layoutParams=scroll.layoutParams.apply {
             height=if(lastMaxPx>0) minOf(lastMaxPx,context.dpToPx(64)*list.childCount) else ViewGroup.LayoutParams.WRAP_CONTENT
         }

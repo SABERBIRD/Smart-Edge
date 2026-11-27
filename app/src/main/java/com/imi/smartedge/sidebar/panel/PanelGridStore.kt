@@ -13,11 +13,15 @@ internal const val PANEL_HOST_ID = 0x5E0E
 internal const val GRID_ITEMS = "panel_grid_items"
 internal const val GRID_COLS = "panel_grid_cols"
 internal const val GRID_ROWS = "panel_grid_rows"
+/** Rows are unbounded on screen (the grid scrolls); this only bounds the placement search. */
+internal const val GRID_ROW_LIMIT = 400
+internal const val GRID_MAX_COLUMNS = 8
+internal const val WIDGET_MAX_ROWS = 8
 
 internal class PanelGridStore(val context: Context) {
     private val prefs = PanelPreferences(context)
     private val storage = prefs.prefs
-    val grid get() = GridPlacement(storage.getInt(GRID_COLS, 4).coerceIn(3,6), storage.getInt(GRID_ROWS,7).coerceIn(4,10))
+    val grid get() = GridPlacement(storage.getInt(GRID_COLS, 4).coerceIn(1,GRID_MAX_COLUMNS), GRID_ROW_LIMIT)
     val scale get() = context.getAutoScalingFactor() * prefs.scaleFactor
     val cellWidth get() = (58 * context.resources.displayMetrics.density * scale).toInt().coerceAtLeast(1)
     val cellHeight get() = (64 * context.resources.displayMetrics.density * scale).toInt().coerceAtLeast(1)
@@ -40,8 +44,8 @@ internal class PanelGridStore(val context: Context) {
         return items
     }
 
-    fun resize(columns: Int, rows: Int): Int {
-        storage.edit().putInt(GRID_COLS,columns).putInt(GRID_ROWS,rows).apply()
+    fun resize(columns: Int): Int {
+        storage.edit().putInt(GRID_COLS,columns.coerceIn(1,GRID_MAX_COLUMNS)).apply()
         val items = items()
         return items.size-grid.place(items).size
     }
@@ -80,7 +84,7 @@ internal class PanelGridStore(val context: Context) {
             if(modern && info.maxResizeWidth>0) (info.maxResizeWidth/cellWidth) else grid.columns,grid.columns,
             info.resizeMode and AppWidgetProviderInfo.RESIZE_HORIZONTAL != 0)
         val y = axis(h,cells(if(info.minResizeHeight>0) info.minResizeHeight else info.minHeight,cellHeight),
-            if(modern && info.maxResizeHeight>0) (info.maxResizeHeight/cellHeight) else grid.rows,grid.rows,
+            if(modern && info.maxResizeHeight>0) (info.maxResizeHeight/cellHeight) else WIDGET_MAX_ROWS,WIDGET_MAX_ROWS,
             info.resizeMode and AppWidgetProviderInfo.RESIZE_VERTICAL != 0)
         return WidgetBounds(Cell(0,0,x.first,y.first),Cell(0,0,x.second,y.second),Cell(0,0,x.third,y.third))
     }
@@ -94,7 +98,7 @@ internal class PanelGridStore(val context: Context) {
                 val widget = key.startsWith("widget:") && key.substringAfter(':').toIntOrNull()?.let { it>0 } == true
                 if (!widget && !key.startsWith("app:")) return@mapNotNull null
                 GridItem(key,Cell(o.optInt("hc").coerceIn(0,10000),o.optInt("hr").coerceIn(0,10000),
-                    if(widget) o.optInt("w",1).coerceIn(1,6) else 1,if(widget) o.optInt("h",1).coerceIn(1,10) else 1),
+                    if(widget) o.optInt("w",1).coerceIn(1,GRID_MAX_COLUMNS) else 1,if(widget) o.optInt("h",1).coerceIn(1,WIDGET_MAX_ROWS) else 1),
                     o.optLong("t"),o.optString("provider"))
             }.distinctBy { it.key }
         }
