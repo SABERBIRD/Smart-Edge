@@ -2,7 +2,6 @@ package com.imi.smartedge.sidebar.panel
 
 import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetManager
-import android.content.ClipData
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Canvas
@@ -29,8 +28,8 @@ import kotlin.math.roundToInt
 
 /**
  * Pinned-apps grid of the side panel. Rows are unbounded and scroll inside [scroller]; in edit
- * mode one fully empty row is always shown below the content so it can grow. Long-press drags
- * items in any mode; dragging an app out of the panel hands it to the system drag-to-split.
+ * mode one fully empty row is always shown below the content so it can grow. When drag-to-split
+ * is enabled, the adapter handles app long presses outside edit mode.
  */
 class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayout(context, attrs) {
     private val store = PanelGridStore(context)
@@ -79,16 +78,6 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
             field = value
             resetGesture()
             selected = null
-            requestLayout()
-            invalidate()
-        }
-
-    /** The original "Edit" pencil tile, shown after the last item while editing the grid. */
-    var showEditButton = false
-        set(value) {
-            if (field == value) return
-            field = value
-            editView?.visibility = if (value && !folder) View.VISIBLE else View.GONE
             requestLayout()
             invalidate()
         }
@@ -159,9 +148,11 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
                         .also { adapter.onBindViewHolder(it, index) }
                         .itemView
                         .apply {
-                            // The grid owns long-press: it drags, and hands off to split-screen.
-                            setOnLongClickListener(null)
-                            isLongClickable = false
+                            // Keep the original app drag listener when split-screen is enabled.
+                            if (!prefs.dragToSplit || list[index].type != AppInfo.Type.APP) {
+                                setOnLongClickListener(null)
+                                isLongClickable = false
+                            }
                         }
                 } else {
                     val info = manager.getAppWidgetInfo(id) ?: continue
@@ -175,7 +166,7 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
             if (view is WidgetTile) view.setSpan(cell, committed = true)
         }
         val edit = editView ?: createEditView().also { editView = it }
-        edit.visibility = if (showEditButton && !folder) View.VISIBLE else View.GONE
+        edit.visibility = if (!folder) View.VISIBLE else View.GONE
         addView(edit)
         requestLayout()
         invalidate()
@@ -205,7 +196,7 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
         view.setOnClickListener {
             if (prefs.hapticEnabled) it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
             SpringAnimator.scalePulse(it)
-            onEditClick?.invoke()
+            onSelect?.invoke()
         }
         return view
     }
@@ -226,7 +217,7 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
 
     /** Cell for the pencil tile: right after the last item, like the original list. */
     private fun editCell(): Cell? {
-        if (!showEditButton || folder) return null
+        if (folder) return null
         val map = preview ?: positions
         val rows = usedRows(map)
         if (rows == 0) return Cell(0, 0)
@@ -323,7 +314,9 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
             startY = ev.y
             pressed = keyAt(ev.x, ev.y)
             startCell = positions[pressed]
-            postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
+            if (apps[pressed]?.type != AppInfo.Type.APP || !prefs.dragToSplit) {
+                postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
+            }
             if (pressed?.startsWith("widget:") == true) parent?.requestDisallowInterceptTouchEvent(true)
         } else if (dragArmed) {
             if (!childCancelled) {
@@ -403,7 +396,6 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
                     return true
                 }
                 if (!dragArmed) return true
-                if (!editing && handOffToSplit(ev)) return true
                 move(ev.x, ev.y)
             }
             MotionEvent.ACTION_UP -> {
@@ -489,27 +481,6 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
         } catch (e: WindowManager.BadTokenException) {
             android.util.Log.w("PanelGrid", "Cannot show widget removal dialog", e)
         }
-    }
-
-    /** Dragging an app sideways out of the panel starts the original drag-to-split. */
-    private fun handOffToSplit(ev: MotionEvent): Boolean {
-        val key = pressed ?: return false
-        val app = apps[key] ?: return false
-        if (!prefs.dragToSplit || app.type != AppInfo.Type.APP) return false
-        val frame = scroller ?: this
-        val location = IntArray(2)
-        frame.getLocationOnScreen(location)
-        if (ev.rawX >= location[0] && ev.rawX <= location[0] + frame.width) return false
-        val view = views[key] ?: return false
-        resetGesture()
-        val shadow = View.DragShadowBuilder(view.findViewById<ImageView>(R.id.ivAppIcon) ?: view)
-        val clip = ClipData.newPlainText("pkg", app.packageName)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            view.startDragAndDrop(clip, shadow, app.packageName, 0)
-        } else {
-            @Suppress("DEPRECATION") view.startDrag(clip, shadow, app.packageName, 0)
-        }
-        return true
     }
 
     private fun autoScroll(y: Float) {

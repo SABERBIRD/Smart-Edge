@@ -52,7 +52,6 @@ class SidePanelView @JvmOverloads constructor(
         val editing = enabled && navigationStack.isEmpty()
         if (binding.panelGrid.editing == editing) return
         binding.panelGrid.editing = editing
-        binding.panelGrid.showEditButton = editing
         if (!editing && panelPrefs.rememberScroll) {
             val previous = panelPrefs.lastSidebarScroll
             binding.rvPanelApps.post {
