@@ -44,6 +44,18 @@ Long press follows the original "Drag to Split-Screen" switch, as upstream does:
   after an edge opening, because Android reports no event for the end of the
   keyboard's focus hand-off.
 
+## Where each change goes
+
+- **Feature lines:** the keyboard fix and the grid with widgets. A bug that our
+  own changes caused is fixed together with the feature it belongs to.
+- **Upstream bug fixes:** a bug that also exists in upstream and has nothing to
+  do with our features (for example the All Apps list flashing before its entry
+  animation) gets its own commit on the branch `fix/upstream-bugs`, made from
+  upstream `main`. It can become its own PR or one "bug fixes" PR, separate from
+  the feature PRs.
+- **Test build:** `claude/gridtest-1.4` combines everything, so every fix is
+  also committed there.
+
 ## Test builds only (not for upstream)
 
 The commit "Build 1.4.0 Grid Test with the existing test signature…" (test
