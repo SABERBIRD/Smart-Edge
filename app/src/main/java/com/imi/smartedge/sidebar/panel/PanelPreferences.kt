@@ -16,6 +16,19 @@ class PanelPreferences(context: Context) {
     internal val prefs: SharedPreferences =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    // Earlier Grid Test builds used a separate width preference and a four-column default.
+    init {
+        if (context.packageName.endsWith(".gridtest") && !prefs.getBoolean("gridtest_140_migrated", false)) {
+            prefs.edit {
+                if (prefs.contains("panel_grid_cols") || prefs.contains(GRID_ITEMS)) {
+                    putInt(KEY_PANEL_COLUMNS, prefs.getInt("panel_grid_cols", 4).coerceIn(1, GRID_MAX_COLUMNS))
+                }
+                remove("panel_grid_cols")
+                putBoolean("gridtest_140_migrated", true)
+            }
+        }
+    }
+
     companion object {
         private const val PREFS_NAME = "side_panel_prefs"
         private const val KEY_PANEL_APPS = "panel_apps"

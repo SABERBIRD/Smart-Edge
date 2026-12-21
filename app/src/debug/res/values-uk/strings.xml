@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug-only label so the test build is distinguishable from the installed release. -->
+<resources>
+    <string name="app_name">Smart Edge Grid Test</string>
+</resources>

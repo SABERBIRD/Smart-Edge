@@ -36,7 +36,23 @@ android {
         }
     }
 
+    signingConfigs {
+        // Fixed, public debug key so CI test builds can be updated in place.
+        create("gridtest") {
+            storeFile = file("gridtest-debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("gridtest")
+            // Installs next to the store/release build instead of replacing it.
+            applicationIdSuffix = ".gridtest"
+            versionNameSuffix = "-gridtest"
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -44,7 +60,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = signingConfigs.getByName("release")
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 
