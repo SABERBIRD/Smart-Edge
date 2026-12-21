@@ -423,14 +423,6 @@ class SettingsMainActivity : AppCompatActivity() {
             AppearanceSettingsActivity::class.java,
             "feature_max_height"
         ))
-        allSettings.add(SettingItem(
-            getString(R.string.picker_max_height),
-            "Maximum vertical height of All Apps drawer",
-            catAppearance,
-            "all apps drawer max height size length",
-            AppearanceSettingsActivity::class.java,
-            "feature_picker_max_height"
-        ))
 
         // ----------------- Category 2: Gestures & Interaction -----------------
         allSettings.add(SettingItem(

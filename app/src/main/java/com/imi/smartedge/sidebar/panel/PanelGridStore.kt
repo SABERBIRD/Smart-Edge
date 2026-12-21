@@ -29,13 +29,14 @@ internal class PanelGridStore(val context: Context) {
             prefs.getPanelApps().forEach { add("app:" + it) }
             if (prefs.showTools && prefs.showToolsPanelButton) add("app:smartedge.tool.tools")
         }.distinct()
-        val saved = read(storage.getString(GRID_ITEMS,null))
+        val saved = read(storage.getString(GRID_ITEMS, null))
         val items = saved.filter { it.widgetId != null || it.key in pinned }.toMutableList()
         val layout = grid
         val taken = layout.place(items).values.toMutableList()
-        for (key in pinned) if (items.none { it.key == key }) {
-            val c = layout.free(Cell(0,0),taken) ?: Cell(0,layout.rows + items.size)
-            items.add(GridItem(key,c))
+        for (key in pinned) {
+            if (items.any { it.key == key }) continue
+            val c = layout.free(Cell(0, 0), taken) ?: Cell(0, layout.rows + items.size)
+            items.add(GridItem(key, c))
             taken.add(c)
         }
         if (items != saved) save(items)
@@ -51,11 +52,20 @@ internal class PanelGridStore(val context: Context) {
 
     fun save(items: List<GridItem>, columns: Int? = null) {
         val json = JSONArray()
-        for (item in items) json.put(JSONObject().apply {
-            put("key",item.key); put("hc",item.home.x); put("hr",item.home.y)
-            put("w",item.home.w); put("h",item.home.h); put("t",item.priority)
-            if (item.provider.isNotEmpty()) { put("provider",item.provider); put("appWidgetId",item.widgetId) }
-        })
+        for (item in items) {
+            json.put(JSONObject().apply {
+                put("key", item.key)
+                put("hc", item.home.x)
+                put("hr", item.home.y)
+                put("w", item.home.w)
+                put("h", item.home.h)
+                put("t", item.priority)
+                if (item.provider.isNotEmpty()) {
+                    put("provider", item.provider)
+                    put("appWidgetId", item.widgetId)
+                }
+            })
+        }
         val edit = storage.edit().putString(GRID_ITEMS, json.toString())
         if (columns != null) edit.putInt(PanelPreferences.KEY_PANEL_COLUMNS, columns)
         edit.apply()
@@ -66,8 +76,8 @@ internal class PanelGridStore(val context: Context) {
         if (items.any { it.widgetId == id }) return true
         val bounds = bounds(info)
         val taken = grid.place(items).values
-        val cell = grid.free(bounds.default,taken) ?: grid.free(bounds.min,taken) ?: return false
-        save(items + GridItem("widget:" + id,cell,System.currentTimeMillis(),info.provider.flattenToString()))
+        val cell = grid.free(bounds.default, taken) ?: grid.free(bounds.min, taken) ?: return false
+        save(items + GridItem("widget:$id", cell, System.currentTimeMillis(), info.provider.flattenToString()))
         return true
     }
 
@@ -75,22 +85,26 @@ internal class PanelGridStore(val context: Context) {
         val density = context.resources.displayMetrics.density
         val cellWidth = (WIDGET_CELL_WIDTH_DP * density).toInt()
         val cellHeight = (WIDGET_CELL_HEIGHT_DP * density).toInt()
-        fun cells(px: Int, cell: Int) = ceil(px.toDouble()/cell).toInt().coerceAtLeast(1)
-        fun axis(default: Int, min: Int, max: Int, limit: Int, resizable: Boolean): Triple<Int,Int,Int> {
-            if (!resizable) return Triple(default,default,default)
+        fun cells(px: Int, cell: Int) = ceil(px.toDouble() / cell).toInt().coerceAtLeast(1)
+        fun axis(default: Int, min: Int, max: Int, limit: Int, resizable: Boolean): Triple<Int, Int, Int> {
+            if (!resizable) return Triple(default, default, default)
             val upper = max.coerceAtMost(limit).coerceAtLeast(min)
-            return Triple(default.coerceIn(min,upper),min,upper)
+            return Triple(default.coerceIn(min, upper), min, upper)
         }
         val modern = Build.VERSION.SDK_INT >= 31
-        val w = if (modern && info.targetCellWidth>0) info.targetCellWidth else cells(info.minWidth,cellWidth)
-        val h = if (modern && info.targetCellHeight>0) info.targetCellHeight else cells(info.minHeight,cellHeight)
-        val x = axis(w,cells(if(info.minResizeWidth>0) info.minResizeWidth else info.minWidth,cellWidth),
-            if(modern && info.maxResizeWidth>0) (info.maxResizeWidth/cellWidth) else grid.columns,grid.columns,
-            info.resizeMode and AppWidgetProviderInfo.RESIZE_HORIZONTAL != 0)
-        val y = axis(h,cells(if(info.minResizeHeight>0) info.minResizeHeight else info.minHeight,cellHeight),
-            if(modern && info.maxResizeHeight>0) (info.maxResizeHeight/cellHeight) else WIDGET_MAX_ROWS,WIDGET_MAX_ROWS,
-            info.resizeMode and AppWidgetProviderInfo.RESIZE_VERTICAL != 0)
-        return WidgetBounds(Cell(0,0,x.first,y.first),Cell(0,0,x.second,y.second),Cell(0,0,x.third,y.third))
+        val w = if (modern && info.targetCellWidth > 0) info.targetCellWidth else cells(info.minWidth, cellWidth)
+        val h = if (modern && info.targetCellHeight > 0) info.targetCellHeight else cells(info.minHeight, cellHeight)
+        val minW = cells(if (info.minResizeWidth > 0) info.minResizeWidth else info.minWidth, cellWidth)
+        val minH = cells(if (info.minResizeHeight > 0) info.minResizeHeight else info.minHeight, cellHeight)
+        val maxW = if (modern && info.maxResizeWidth > 0) info.maxResizeWidth / cellWidth else grid.columns
+        val maxH = if (modern && info.maxResizeHeight > 0) info.maxResizeHeight / cellHeight else WIDGET_MAX_ROWS
+        val x = axis(w, minW, maxW, grid.columns, info.resizeMode and AppWidgetProviderInfo.RESIZE_HORIZONTAL != 0)
+        val y = axis(h, minH, maxH, WIDGET_MAX_ROWS, info.resizeMode and AppWidgetProviderInfo.RESIZE_VERTICAL != 0)
+        return WidgetBounds(
+            Cell(0, 0, x.first, y.first),
+            Cell(0, 0, x.second, y.second),
+            Cell(0, 0, x.third, y.third)
+        )
     }
 
     companion object {
@@ -99,14 +113,18 @@ internal class PanelGridStore(val context: Context) {
             return (0 until array.length()).mapNotNull { i ->
                 val o = array.optJSONObject(i) ?: return@mapNotNull null
                 val key = o.optString("key")
-                val widget = key.startsWith("widget:") && key.substringAfter(':').toIntOrNull()?.let { it>0 } == true
+                val widget = key.startsWith("widget:") && key.substringAfter(':').toIntOrNull()?.let { it > 0 } == true
                 if (!widget && !key.startsWith("app:")) return@mapNotNull null
-                GridItem(key,Cell(o.optInt("hc").coerceIn(0,10000),o.optInt("hr").coerceIn(0,10000),
-                    if(widget) o.optInt("w",1).coerceIn(1,GRID_MAX_COLUMNS) else 1,if(widget) o.optInt("h",1).coerceIn(1,WIDGET_MAX_ROWS) else 1),
-                    o.optLong("t"),o.optString("provider"))
+                val cell = Cell(
+                    o.optInt("hc").coerceIn(0, 10000),
+                    o.optInt("hr").coerceIn(0, 10000),
+                    if (widget) o.optInt("w", 1).coerceIn(1, GRID_MAX_COLUMNS) else 1,
+                    if (widget) o.optInt("h", 1).coerceIn(1, WIDGET_MAX_ROWS) else 1
+                )
+                GridItem(key, cell, o.optLong("t"), o.optString("provider"))
             }.distinctBy { it.key }
         }
     }
 }
 
-internal data class WidgetBounds(val default: Cell,val min: Cell,val max: Cell)
+internal data class WidgetBounds(val default: Cell, val min: Cell, val max: Cell)

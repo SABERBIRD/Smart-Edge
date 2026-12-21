@@ -363,7 +363,7 @@ class PanelPreferences(context: Context) {
         return try {
             val obj = org.json.JSONObject(json)
             prefs.edit {
-                if (obj.has(GRID_ITEMS)) putString(GRID_ITEMS,obj.getString(GRID_ITEMS))
+                if (obj.has(GRID_ITEMS)) putString(GRID_ITEMS, obj.getString(GRID_ITEMS))
                 // Strings
                 if (obj.has(KEY_PANEL_APPS)) putString(KEY_PANEL_APPS, obj.getString(KEY_PANEL_APPS))
                 if (obj.has(KEY_GAME_APPS)) putString(KEY_GAME_APPS, obj.getString(KEY_GAME_APPS))

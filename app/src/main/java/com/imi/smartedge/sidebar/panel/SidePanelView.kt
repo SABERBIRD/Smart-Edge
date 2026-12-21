@@ -44,7 +44,7 @@ class SidePanelView @JvmOverloads constructor(
     var widgetHost: android.appwidget.AppWidgetHost?
         get() = binding.panelGrid.host
         set(value) { binding.panelGrid.host = value }
-    fun refreshGrid() = binding.panelGrid.display(adapter,navigationStack.isNotEmpty())
+    fun refreshGrid() = binding.panelGrid.display(adapter, navigationStack.isNotEmpty())
 
     val isGridEditing get() = binding.panelGrid.editing
 
@@ -422,9 +422,12 @@ class SidePanelView @JvmOverloads constructor(
 
     fun revealWidget(id: Int) = binding.panelGrid.revealWidget(id)
 
-    fun scrollToTop() = binding.rvPanelApps.smoothScrollTo(0,0)
-    fun scrollToBottom() = binding.rvPanelApps.smoothScrollTo(0,binding.panelGrid.height)
-    fun scrollToApp(identifier: String) = binding.rvPanelApps.smoothScrollTo(0,binding.panelGrid.rowOf(identifier)*store.cellHeight)
+    fun scrollToTop() = binding.rvPanelApps.smoothScrollTo(0, 0)
+
+    fun scrollToBottom() = binding.rvPanelApps.smoothScrollTo(0, binding.panelGrid.height)
+
+    fun scrollToApp(identifier: String) =
+        binding.rvPanelApps.smoothScrollTo(0, binding.panelGrid.rowOf(identifier) * store.cellHeight)
 
     fun animatePickerToggle(isOpen: Boolean) {
         val targetRotation = if (isOpen) 90f else (if (panelPrefs.panelSide == PanelPreferences.SIDE_RIGHT) 180f else 0f)

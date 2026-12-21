@@ -28,8 +28,11 @@ import kotlin.math.roundToInt
 
 /**
  * Pinned-apps grid of the side panel. Rows are unbounded and scroll inside [scroller]; in edit
- * mode one fully empty row is always shown below the content so it can grow. When drag-to-split
- * is enabled, the adapter handles app long presses outside edit mode.
+ * mode one fully empty row is always shown below the content so it can grow.
+ *
+ * Long press follows the original "Drag to Split-Screen" switch: when it is on, an app keeps the
+ * adapter's split-screen drag and the grid is edited through the pencil tile; when it is off,
+ * long press moves items on the grid.
  */
 class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayout(context, attrs) {
     private val store = PanelGridStore(context)
@@ -78,9 +81,14 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
             field = value
             resetGesture()
             selected = null
+            editView?.visibility = if (showEdit) View.VISIBLE else View.GONE
             requestLayout()
             invalidate()
         }
+
+    /** The pencil tile is the way into edit mode while long press belongs to drag-to-split. */
+    private val showEdit
+        get() = !folder && (editing || prefs.dragToSplit)
 
     private val cols
         get() = store.grid.columns
@@ -166,7 +174,7 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
             if (view is WidgetTile) view.setSpan(cell, committed = true)
         }
         val edit = editView ?: createEditView().also { editView = it }
-        edit.visibility = if (!folder) View.VISIBLE else View.GONE
+        edit.visibility = if (showEdit) View.VISIBLE else View.GONE
         addView(edit)
         requestLayout()
         invalidate()
@@ -217,7 +225,7 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
 
     /** Cell for the pencil tile: right after the last item, like the original list. */
     private fun editCell(): Cell? {
-        if (folder) return null
+        if (!showEdit) return null
         val map = preview ?: positions
         val rows = usedRows(map)
         if (rows == 0) return Cell(0, 0)
@@ -314,7 +322,7 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
             startY = ev.y
             pressed = keyAt(ev.x, ev.y)
             startCell = positions[pressed]
-            if (apps[pressed]?.type != AppInfo.Type.APP || !prefs.dragToSplit) {
+            if (!prefs.dragToSplit) {
                 postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
             }
             if (pressed?.startsWith("widget:") == true) parent?.requestDisallowInterceptTouchEvent(true)

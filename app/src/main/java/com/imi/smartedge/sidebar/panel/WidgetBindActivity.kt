@@ -33,13 +33,16 @@ class WidgetBindActivity : Activity() {
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
-        outState.putInt("id",id)
+        outState.putInt("id", id)
         super.onSaveInstanceState(outState)
     }
 
     override fun onActivityResult(request: Int, result: Int, data: Intent?) {
-        super.onActivityResult(request,result,data)
-        if (result != RESULT_OK || manager.getAppWidgetInfo(id) == null) { cancel(); return }
+        super.onActivityResult(request, result, data)
+        if (result != RESULT_OK || manager.getAppWidgetInfo(id) == null) {
+            cancel()
+            return
+        }
         runCatching {
             if (request == CONFIGURE) commit() else configure()
         }.onFailure { cancel() }
@@ -47,7 +50,7 @@ class WidgetBindActivity : Activity() {
 
     private fun configure() {
         val info = manager.getAppWidgetInfo(id) ?: return cancel()
-        if (info.configure != null) host.startAppWidgetConfigureActivityForResult(this,id,0,CONFIGURE,null)
+        if (info.configure != null) host.startAppWidgetConfigureActivityForResult(this, id, 0, CONFIGURE, null)
         else commit()
     }
 

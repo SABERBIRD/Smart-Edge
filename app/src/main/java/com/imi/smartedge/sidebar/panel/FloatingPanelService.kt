@@ -47,10 +47,13 @@ class FloatingPanelService : Service() {
     }
 
     private fun pruneMissingWidgets() {
-        val manager=android.appwidget.AppWidgetManager.getInstance(this)
-        val items=gridStore.items()
-        val missing=items.filter { it.widgetId != null && manager.getAppWidgetInfo(it.widgetId!!) ?.provider?.flattenToString() != it.provider }
-        if(missing.isEmpty()) return
+        val manager = android.appwidget.AppWidgetManager.getInstance(this)
+        val items = gridStore.items()
+        val missing = items.filter { item ->
+            val id = item.widgetId ?: return@filter false
+            manager.getAppWidgetInfo(id)?.provider?.flattenToString() != item.provider
+        }
+        if (missing.isEmpty()) return
         gridStore.save(items - missing.toSet())
         missing.forEach { widgetHost.deleteAppWidgetId(it.widgetId!!) }
     }
@@ -710,8 +713,10 @@ class FloatingPanelService : Service() {
         removeView(existing)
         val newView = EdgeHandleView(this).apply {
             onTrigger = {
-                // A non-focusable handle may report hidden IME insets even with the keyboard open.
-                openPanel(fromRight = isRight, fromHandle = true)
+                refreshApps {
+                    // A non-focusable handle may report hidden IME insets even with the keyboard open.
+                    openPanel(fromRight = isRight, fromHandle = true)
+                }
             }
             onAdjustBrightness = { delta -> adjustBrightness(delta) }
             onAdjustVolume = { delta -> adjustVolume(delta) }
@@ -1140,7 +1145,7 @@ class FloatingPanelService : Service() {
         if (wasOpen) widgetHost.stopListening()
         
         if (immediate) {
-            if (isPickerOpen) closePicker()
+            if (isPickerOpen) closePicker(animate = false)
             sidePanelView?.visibility = View.GONE
             updateBlur(false)
             if (rootLayout?.parent != null) {
@@ -1231,7 +1236,7 @@ class FloatingPanelService : Service() {
             picker.loadApps()
             picker.setOnClickListener { }
             val isRight = isPanelOpenedFromRight
-            positionPicker(picker,isRight)
+            positionPicker(picker, isRight)
             picker.alpha = 0f
             picker.visibility = View.VISIBLE
             picker.handleKeyboard()
@@ -1270,7 +1275,7 @@ class FloatingPanelService : Service() {
         picker.updateColumns()
     }
 
-    private fun closePicker() {
+    private fun closePicker(animate: Boolean = true) {
         if (!isPickerOpen) return
         isPickerOpen = false
         rootLayout?.let { root ->
@@ -1278,12 +1283,27 @@ class FloatingPanelService : Service() {
             getSystemService(android.view.inputmethod.InputMethodManager::class.java)
                 ?.hideSoftInputFromWindow(root.windowToken, 0)
         }
+        // The pinned panel returns underneath while All Apps animates out above it.
+        if (isPanelOpen) sidePanelView?.visibility = View.VISIBLE
         pickerPanelView?.let { picker ->
-            picker.visibility = View.GONE
             picker.setEditMode(false)
             picker.invalidateAppList()
+            if (!animate) {
+                picker.visibility = View.GONE
+                return@let
+            }
+            val isRight = isPanelOpenedFromRight
+            val pickerWidth = picker.width.toFloat()
+            val fallbackWidth = if (pickerWidth > 0f) pickerWidth else 600f
+            val targetCloseX = if (isRight) -fallbackWidth else fallbackWidth
+            val stiffness = panelPrefs.animSpeed.toFloat()
+            val useSlide = panelPrefs.pickerAnimType == PanelPreferences.ANIM_TYPE_SLIDE
+            SpringAnimator.animateClose(picker, targetCloseX, isPicker = true, stiffness = stiffness, slide = useSlide) {
+                if (!isPickerOpen) {
+                    picker.visibility = View.GONE
+                }
+            }
         }
-        if (isPanelOpen) sidePanelView?.visibility = View.VISIBLE
     }
 
     private fun refreshApps(onComplete: (() -> Unit)? = null) {

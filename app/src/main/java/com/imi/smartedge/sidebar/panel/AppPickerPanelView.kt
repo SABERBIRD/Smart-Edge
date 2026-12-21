@@ -270,7 +270,7 @@ class AppPickerPanelView @JvmOverloads constructor(
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                 btnSearchClear.visibility = if (s.isNullOrEmpty()) View.GONE else View.VISIBLE
-                if(widgetsVisible) renderWidgets(s.toString()) else filter(s.toString())
+                if (widgetsVisible) renderWidgets(s.toString()) else filter(s.toString())
             }
             override fun afterTextChanged(s: Editable?) {}
         })
@@ -474,8 +474,8 @@ class AppPickerPanelView @JvmOverloads constructor(
 
     fun showWidgetTab(show: Boolean) {
         widgetsVisible = show && isEditMode
-        rvPickerGrid.visibility = if(widgetsVisible) View.GONE else View.VISIBLE
-        findViewById<View>(R.id.widgetScroll).visibility = if(widgetsVisible) View.VISIBLE else View.GONE
+        rvPickerGrid.visibility = if (widgetsVisible) View.GONE else View.VISIBLE
+        findViewById<View>(R.id.widgetScroll).visibility = if (widgetsVisible) View.VISIBLE else View.GONE
         updateTypeToggleUI()
         if (widgetsVisible) {
             widgetProviders = android.appwidget.AppWidgetManager.getInstance(context).installedProviders
@@ -486,27 +486,34 @@ class AppPickerPanelView @JvmOverloads constructor(
     }
 
     private fun renderWidgets(query: String) {
-        val list=findViewById<LinearLayout>(R.id.widgetList)
+        val list = findViewById<LinearLayout>(R.id.widgetList)
         list.removeAllViews()
-        val pm=context.packageManager
-        for(info in widgetProviders) {
-            val label=info.loadLabel(pm)
-            val app=runCatching { pm.getApplicationLabel(pm.getApplicationInfo(info.provider.packageName,0)).toString() }.getOrDefault(info.provider.packageName)
-            if(!label.contains(query,true) && !app.contains(query,true)) continue
-            val row=LayoutInflater.from(context).inflate(R.layout.item_picker_app_rich,list,false)
-            row.findViewById<TextView>(R.id.tvPickerAppName).text=label
-            val size=gridStore.bounds(info).default
-            row.findViewById<TextView>(R.id.tvPickerPackageName).text="$app · ${size.w}×${size.h}"
+        val pm = context.packageManager
+        for (info in widgetProviders) {
+            val label = info.loadLabel(pm)
+            val app = runCatching {
+                pm.getApplicationLabel(pm.getApplicationInfo(info.provider.packageName, 0)).toString()
+            }.getOrDefault(info.provider.packageName)
+            if (!label.contains(query, true) && !app.contains(query, true)) continue
+            val row = LayoutInflater.from(context).inflate(R.layout.item_picker_app_rich, list, false)
+            row.findViewById<TextView>(R.id.tvPickerAppName).text = label
+            val size = gridStore.bounds(info).default
+            row.findViewById<TextView>(R.id.tvPickerPackageName).text = "$app · ${size.w}×${size.h}"
             row.findViewById<ImageView>(R.id.ivPickerAppIcon).setImageDrawable(
-                info.loadPreviewImage(context,0) ?: info.loadIcon(context,0))
-            row.findViewById<View>(R.id.ivPickerCheck).visibility=View.VISIBLE
+                info.loadPreviewImage(context, 0) ?: info.loadIcon(context, 0)
+            )
+            row.findViewById<View>(R.id.ivPickerCheck).visibility = View.VISIBLE
             row.setOnClickListener { onAddWidget?.invoke(info) }
             list.addView(row)
         }
-        val scroll=findViewById<View>(R.id.widgetScroll)
+        val scroll = findViewById<View>(R.id.widgetScroll)
         if (fixedHeight) return
-        scroll.layoutParams=scroll.layoutParams.apply {
-            height=if(lastMaxPx>0) minOf(lastMaxPx,context.dpToPx(64)*list.childCount) else ViewGroup.LayoutParams.WRAP_CONTENT
+        scroll.layoutParams = scroll.layoutParams.apply {
+            height = if (lastMaxPx > 0) {
+                minOf(lastMaxPx, context.dpToPx(64) * list.childCount)
+            } else {
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            }
         }
     }
 
@@ -1314,8 +1321,8 @@ class AppPickerPanelView @JvmOverloads constructor(
         private fun toggleAppSelection(app: AppInfo, plusView: View) {
             val newState = !panelPrefs.isInPanel(app.identifier)
             val existing = gridStore.items()
-            if (newState && gridStore.grid.free(Cell(0,0),gridStore.grid.place(existing).values) == null) {
-                android.widget.Toast.makeText(context,R.string.grid_no_space,android.widget.Toast.LENGTH_SHORT).show()
+            if (newState && gridStore.grid.free(Cell(0, 0), gridStore.grid.place(existing).values) == null) {
+                android.widget.Toast.makeText(context, R.string.grid_no_space, android.widget.Toast.LENGTH_SHORT).show()
                 return
             }
             app.isInPanel = newState
