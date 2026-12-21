@@ -803,6 +803,9 @@ class AppPickerPanelView @JvmOverloads constructor(
     }
 
     fun loadApps(forceRefresh: Boolean = false) {
+        // A full reload ends with the staggered entry animation. The adapter still holds
+        // the previous list until then, so keep it hidden instead of flashing it first.
+        if (forceRefresh || allApps.isEmpty()) rvPickerGrid.alpha = 0f
         updateColumns()
         _scope.launch {
             val recommended = withContext(Dispatchers.IO) {
@@ -853,9 +856,11 @@ class AppPickerPanelView @JvmOverloads constructor(
 
                     // --- STAGGERED ENTRY ANIMATION ---
                     rvPickerGrid.post {
-                        val layoutManager = rvPickerGrid.layoutManager ?: return@post
-                        val childCount = layoutManager.childCount
-                        if (childCount == 0) return@post
+                        val layoutManager = rvPickerGrid.layoutManager
+                        val childCount = layoutManager?.childCount ?: 0
+                        for (i in 0 until childCount) layoutManager?.getChildAt(i)?.alpha = 0f
+                        rvPickerGrid.alpha = 1f
+                        if (layoutManager == null || childCount == 0) return@post
 
                         for (i in 0 until childCount) {
                             val v = layoutManager.getChildAt(i) ?: continue
