@@ -389,4 +389,11 @@
     <string name="btn_remove">Видалити</string>
     <string name="search_no_results">Налаштувань не знайдено</string>
     <string name="search_no_results_desc">Спробуйте пошукати жести, розмиття, батарею або інструменти.</string>
+    <string name="picker_grid_title">Сітка всіх додатків</string>
+    <string name="panel_grid_title">Сітка панелі</string>
+    <string name="panel_grid_columns">Стовпці</string>
+    <string name="grid_no_space">Немає вільної клітинки</string>
+    <string name="grid_no_widget_space">Немає місця для цього віджета</string>
+    <string name="grid_widgets">Віджети</string>
+    <string name="grid_too_narrow">Виберіть більше стовпців або спочатку зменште віджет.</string>
 </resources>
