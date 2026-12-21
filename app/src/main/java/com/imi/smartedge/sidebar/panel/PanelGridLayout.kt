@@ -3,7 +3,6 @@ package com.imi.smartedge.sidebar.panel
 import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetManager
 import android.content.Context
-import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.DashPathEffect
@@ -12,7 +11,6 @@ import android.os.Build
 import android.util.AttributeSet
 import android.view.ContextThemeWrapper
 import android.view.HapticFeedbackConstants
-import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -20,7 +18,6 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.ScrollView
-import android.widget.TextView
 import androidx.core.view.doOnNextLayout
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlin.math.abs
@@ -30,9 +27,10 @@ import kotlin.math.roundToInt
  * Pinned-apps grid of the side panel. Rows are unbounded and scroll inside [scroller]; in edit
  * mode one fully empty row is always shown below the content so it can grow.
  *
- * Long press follows the original "Drag to Split-Screen" switch: when it is on, an app keeps the
- * adapter's split-screen drag and the grid is edited through the pencil tile; when it is off,
- * long press moves items on the grid.
+ * Long press always picks an item up and dragging moves it on the grid. With "Drag to
+ * Split-Screen" on, dragging an app past the panel's edge hands it to [splitHost], which shows the
+ * split, freeform and cancel targets and can hand the drag back. Edit mode (remove, resize) is
+ * entered from the pencil button below the grid.
  */
 class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayout(context, attrs) {
     private val store = PanelGridStore(context)
@@ -40,8 +38,7 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
     private val manager = AppWidgetManager.getInstance(context)
     var host: AppWidgetHost? = null
     var onRemoved: (() -> Unit)? = null
-    var onSelect: (() -> Unit)? = null
-    var onEditClick: (() -> Unit)? = null
+    var splitHost: SplitDragHost? = null
     /** Vertical scroller hosting this grid, used for auto-scroll while dragging. */
     var scroller: ScrollView? = null
     private val views = linkedMapOf<String, View>()
@@ -62,7 +59,19 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
     private var gestureRows = 0
     private var folder = false
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private var editView: View? = null
+    private var outside = false
+
+    /** Receives an app dragged out of the panel while drag-to-split is on. */
+    interface SplitDragHost {
+        fun isOutsidePanel(rawX: Float, rawY: Float): Boolean
+
+        fun onSplitDragStart(app: AppInfo, icon: android.graphics.drawable.Drawable?, rawX: Float, rawY: Float)
+
+        /** Returns true when the finger is back on the panel and the grid should continue. */
+        fun onSplitDragMove(rawX: Float, rawY: Float): Boolean
+
+        fun onSplitDragEnd(rawX: Float, rawY: Float, drop: Boolean)
+    }
 
     private enum class Edge {
         MOVE,
@@ -81,14 +90,9 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
             field = value
             resetGesture()
             selected = null
-            editView?.visibility = if (showEdit) View.VISIBLE else View.GONE
             requestLayout()
             invalidate()
         }
-
-    /** The pencil tile is the way into edit mode while long press belongs to drag-to-split. */
-    private val showEdit
-        get() = !folder && (editing || prefs.dragToSplit)
 
     private val cols
         get() = store.grid.columns
@@ -156,11 +160,9 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
                         .also { adapter.onBindViewHolder(it, index) }
                         .itemView
                         .apply {
-                            // Keep the original app drag listener when split-screen is enabled.
-                            if (!prefs.dragToSplit || list[index].type != AppInfo.Type.APP) {
-                                setOnLongClickListener(null)
-                                isLongClickable = false
-                            }
+                            // The grid owns long press; split-screen is reached by dragging out.
+                            setOnLongClickListener(null)
+                            isLongClickable = false
                         }
                 } else {
                     val info = manager.getAppWidgetInfo(id) ?: continue
@@ -173,40 +175,8 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
             addView(view)
             if (view is WidgetTile) view.setSpan(cell, committed = true)
         }
-        val edit = editView ?: createEditView().also { editView = it }
-        edit.visibility = if (showEdit) View.VISIBLE else View.GONE
-        addView(edit)
         requestLayout()
         invalidate()
-    }
-
-    private fun createEditView(): View {
-        val view = LayoutInflater.from(context).inflate(R.layout.item_panel_add, this, false)
-        val scale = store.scale
-        view.findViewById<ImageView>(R.id.ivAddIcon)?.let { icon ->
-            icon.layoutParams =
-                icon.layoutParams.apply {
-                    width = (context.dpToPx(40) * scale).toInt()
-                    height = (context.dpToPx(40) * scale).toInt()
-                }
-            icon.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#4DFFFFFF"))
-            val tint =
-                if (prefs.useCustomAccent)
-                    runCatching { Color.parseColor(prefs.accentColor) }.getOrDefault(Color.WHITE)
-                else Color.WHITE
-            icon.imageTintList = ColorStateList.valueOf(tint)
-        }
-        view.findViewById<TextView>(R.id.tvEdit)?.let { label ->
-            label.visibility = if (prefs.showAppNames) View.VISIBLE else View.GONE
-            label.textSize = 11f * scale
-        }
-        view.contentDescription = context.getString(R.string.picker_btn_edit)
-        view.setOnClickListener {
-            if (prefs.hapticEnabled) it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-            SpringAnimator.scalePulse(it)
-            onSelect?.invoke()
-        }
-        return view
     }
 
     fun revealWidget(id: Int) {
@@ -223,26 +193,9 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
 
     private fun usedRows(map: Map<String, Cell>) = map.values.maxOfOrNull { it.y + it.h } ?: 0
 
-    /** Cell for the pencil tile: right after the last item, like the original list. */
-    private fun editCell(): Cell? {
-        if (!showEdit) return null
-        val map = preview ?: positions
-        val rows = usedRows(map)
-        if (rows == 0) return Cell(0, 0)
-        val lastRow = rows - 1
-        val taken = map.values
-        val after = taken.filter { lastRow in it.y until it.y + it.h }.maxOfOrNull { it.x + it.w } ?: 0
-        for (x in after until cols) {
-            val c = Cell(x, lastRow)
-            if (taken.none(c::intersects)) return c
-        }
-        return Cell(0, rows)
-    }
-
     private fun displayRows(): Int {
         if (folder) return (items.size + cols - 1) / cols
-        val map = preview ?: positions
-        val content = maxOf(usedRows(map), editCell()?.let { it.y + 1 } ?: 0)
+        val content = usedRows(preview ?: positions)
         val spare = if (editing || isDragging) 1 else 0
         return maxOf(1, content + spare, if (isDragging) gestureRows else 0)
     }
@@ -269,10 +222,6 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
                 MeasureSpec.makeMeasureSpec(c.h * ch, MeasureSpec.EXACTLY),
             )
         }
-        editView?.measure(
-            MeasureSpec.makeMeasureSpec(w / cols, MeasureSpec.EXACTLY),
-            MeasureSpec.makeMeasureSpec(ch, MeasureSpec.EXACTLY),
-        )
     }
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
@@ -290,14 +239,6 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
                 v.animate().translationX(0f).translationY(0f).setDuration(220).start()
             }
         }
-        val edit = editView ?: return
-        val c = editCell()
-        if (c == null) {
-            edit.layout(0, 0, 0, 0)
-            return
-        }
-        val x = (c.x * cw).roundToInt()
-        edit.layout(x, c.y * ch, x + edit.measuredWidth, c.y * ch + edit.measuredHeight)
     }
 
     private fun keyAt(x: Float, y: Float) =
@@ -322,9 +263,7 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
             startY = ev.y
             pressed = keyAt(ev.x, ev.y)
             startCell = positions[pressed]
-            if (!prefs.dragToSplit) {
-                postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
-            }
+            if (pressed != null) postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
             if (pressed?.startsWith("widget:") == true) parent?.requestDisallowInterceptTouchEvent(true)
         } else if (dragArmed) {
             if (!childCancelled) {
@@ -335,24 +274,9 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
                 childCancelled = true
                 cancel.recycle()
             }
-            if (ev.actionMasked == MotionEvent.ACTION_UP && !moving && !movedPastSlop(ev)) {
-                val key = pressed
+            if (ev.actionMasked == MotionEvent.ACTION_UP && !moving && !outside && !movedPastSlop(ev)) {
+                // Picked up and put back in place: nothing happens.
                 resetGesture()
-                if (key == null) onEditClick?.invoke() else onSelect?.invoke()
-                if (editing) {
-                    selected = key
-                    // Opening the picker shortens the viewport. Keep the selection in sight.
-                    doOnNextLayout {
-                        val cell = positions[key]
-                        if (editing && selected == key && cell != null) {
-                            requestRectangleOnScreen(android.graphics.Rect(
-                                (cell.x * cw).toInt(), cell.y * ch,
-                                ((cell.x + cell.w) * cw).toInt(), (cell.y + 1) * ch
-                            ))
-                        }
-                    }
-                    invalidate()
-                }
                 return true
             }
             return onTouchEvent(ev)
@@ -364,6 +288,7 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
     }
 
     override fun onDetachedFromWindow() {
+        if (outside) endOutside(0f, 0f, drop = false)
         resetGesture()
         super.onDetachedFromWindow()
     }
@@ -404,26 +329,62 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
                     return true
                 }
                 if (!dragArmed) return true
+                if (!editing && dragOutside(ev)) return true
                 move(ev.x, ev.y)
             }
             MotionEvent.ACTION_UP -> {
-                if (!dragArmed && movedPastSlop(ev)) resetGesture() else finish(ev)
+                when {
+                    outside -> endOutside(ev.rawX, ev.rawY, drop = true)
+                    !dragArmed && movedPastSlop(ev) -> resetGesture()
+                    else -> finish(ev)
+                }
             }
-            MotionEvent.ACTION_CANCEL -> resetGesture()
+            MotionEvent.ACTION_CANCEL -> {
+                if (outside) endOutside(ev.rawX, ev.rawY, drop = false) else resetGesture()
+            }
         }
         return true
+    }
+
+    /**
+     * Hands an app dragged past the panel's edge to [splitHost], and takes it back when the host
+     * reports the finger over the shrunk panel. Returns true while the host owns the drag.
+     */
+    private fun dragOutside(ev: MotionEvent): Boolean {
+        val host = splitHost ?: return false
+        if (outside) {
+            if (!host.onSplitDragMove(ev.rawX, ev.rawY)) return true
+            outside = false
+            views[pressed]?.alpha = 1f
+            return false
+        }
+        val app = apps[pressed] ?: return false
+        if (!prefs.dragToSplit || app.type != AppInfo.Type.APP) return false
+        if (!host.isOutsidePanel(ev.rawX, ev.rawY)) return false
+        outside = true
+        preview = null
+        lastTarget = null
+        targetValid = false
+        val view = views[pressed]
+        val icon = view?.findViewById<ImageView>(R.id.ivAppIcon)?.drawable
+        view?.alpha = 0f
+        host.onSplitDragStart(app, icon, ev.rawX, ev.rawY)
+        requestLayout()
+        invalidate()
+        return true
+    }
+
+    private fun endOutside(rawX: Float, rawY: Float, drop: Boolean) {
+        outside = false
+        splitHost?.onSplitDragEnd(rawX, rawY, drop)
+        resetGesture()
     }
 
     private fun finish(ev: MotionEvent) {
         val key = pressed
         if (key == null) {
-            val c = editCell()
-            val tapped =
-                editing && c != null && ev.x >= c.x * cw && ev.x < (c.x + 1) * cw &&
-                    ev.y >= c.y * ch && ev.y < (c.y + 1) * ch
             selected = null
             resetGesture()
-            if (tapped) onEditClick?.invoke()
             return
         }
         if (moving || edge != Edge.REMOVE) move(ev.x, ev.y)
@@ -565,6 +526,7 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
         removeCallbacks(longPress)
         views.values.forEach { v ->
             v.animate().cancel()
+            v.alpha = 1f
             v.translationX = 0f
             v.translationY = 0f
             v.translationZ = 0f

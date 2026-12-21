@@ -5,7 +5,9 @@ import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.drawable.Drawable
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -16,6 +18,7 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
@@ -24,10 +27,14 @@ import androidx.core.graphics.ColorUtils
 /**
  * Modern 3-zone drag-and-drop overlay (Top split, Freeform window, Bottom split) displayed when
  * long-pressing and dragging an app out of the sidebar. Adapts live to AppAccentHelper and theme.
+ *
+ * A column on the panel's side holds a cancel target and, for the pinned grid, the panel shrunk to
+ * a strip: dropping on the cancel target does nothing, and moving back onto the strip resumes
+ * moving the icon inside the grid.
  */
 class DragDropOverlayView(context: Context) : FrameLayout(context) {
 
-    enum class Zone { NONE, TOP, FREEFORM, BOTTOM }
+    enum class Zone { NONE, TOP, FREEFORM, BOTTOM, PANEL, CANCEL }
 
     private val density = resources.displayMetrics.density
     private val overshoot = OvershootInterpolator(1.25f)
@@ -36,6 +43,19 @@ class DragDropOverlayView(context: Context) : FrameLayout(context) {
     private val topCard: ZoneCard
     private val freeformCard: ZoneCard
     private val bottomCard: ZoneCard
+
+    private val stripView = View(context)
+    private val stripBg = GradientDrawable().apply { cornerRadius = dp(12).toFloat() }
+    private val cancelView = TextView(context)
+    private val cancelBg = GradientDrawable().apply { shape = GradientDrawable.OVAL }
+    private val dragIcon = ImageView(context)
+    private val stripRect = Rect()
+    private val cancelRect = Rect()
+    private var hasStrip = false
+    private var columnSide = 0
+    private var columnRight = true
+    private var insetTop = 0
+    private var insetBottom = 0
 
     private var activeZone: Zone = Zone.NONE
     private var accentColor: Int = 0xFF818CF8.toInt()
@@ -79,8 +99,108 @@ class DragDropOverlayView(context: Context) : FrameLayout(context) {
             topMargin = gap / 2
         })
 
+        stripView.background = stripBg
+        stripView.visibility = View.GONE
+        addView(stripView, LayoutParams(0, 0))
+        cancelView.apply {
+            background = cancelBg
+            text = "\u00D7"
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f)
+            contentDescription = context.getString(android.R.string.cancel)
+            visibility = View.GONE
+        }
+        addView(cancelView, LayoutParams(dp(CANCEL_SIZE_DP), dp(CANCEL_SIZE_DP)))
+        dragIcon.visibility = View.GONE
+        addView(dragIcon, LayoutParams(dp(48), dp(48)))
+
         applySafeInsets(0, 0)
         refreshTheme(PanelPreferences(context))
+    }
+
+    /**
+     * Places the side column. [panel] is the panel's rectangle on screen; with [showStrip] the
+     * panel is drawn there as a narrow strip on its screen-edge side. [icon] follows the finger
+     * when the drag is not a system drag with its own shadow.
+     */
+    fun configure(right: Boolean, panel: Rect, showStrip: Boolean, icon: Drawable?) {
+        val origin = IntArray(2).also(::getLocationOnScreen)
+        val screenWidth = resources.displayMetrics.widthPixels
+        val stripWidth = dp(STRIP_WIDTH_DP)
+        val stripLeft = if (right) panel.right - stripWidth else panel.left
+        stripRect.set(stripLeft, panel.top, stripLeft + stripWidth, panel.bottom)
+        val centerX = stripRect.centerX()
+        val size = dp(CANCEL_SIZE_DP)
+        val gap = dp(16)
+        val screenHeight = resources.displayMetrics.heightPixels
+        val below = stripRect.bottom + gap
+        val cancelTop =
+            if (below + size <= screenHeight - dp(32)) below
+            else (stripRect.top - gap - size).coerceAtLeast(dp(32))
+        cancelRect.set(centerX - size / 2, cancelTop, centerX + size / 2, cancelTop + size)
+        columnRight = right
+        columnSide =
+            if (right) screenWidth - minOf(stripRect.left, cancelRect.left) + gap
+            else maxOf(stripRect.right, cancelRect.right) + gap
+        hasStrip = showStrip
+        place(stripView, stripRect, origin)
+        place(cancelView, cancelRect, origin)
+        stripView.visibility = if (showStrip) View.VISIBLE else View.GONE
+        cancelView.visibility = View.VISIBLE
+        dragIcon.setImageDrawable(icon)
+        dragIcon.visibility = if (icon != null) View.VISIBLE else View.GONE
+        applySafeInsets(insetTop, insetBottom)
+        applySelection(Zone.NONE, animate = false, withHaptic = false)
+    }
+
+    private fun place(view: View, rect: Rect, origin: IntArray) {
+        view.layoutParams = (view.layoutParams as LayoutParams).apply {
+            width = rect.width()
+            height = rect.height()
+            gravity = Gravity.TOP or Gravity.START
+            leftMargin = rect.left - origin[0]
+            topMargin = rect.top - origin[1]
+        }
+    }
+
+    /** The zone under a point in screen coordinates. */
+    fun zoneAt(rawX: Float, rawY: Float): Zone {
+        val x = rawX.toInt()
+        val y = rawY.toInt()
+        val slop = dp(12)
+        if (cancelView.visibility == View.VISIBLE &&
+            Rect(cancelRect).apply { inset(-slop, -slop) }.contains(x, y)
+        ) return Zone.CANCEL
+        if (hasStrip && Rect(stripRect).apply { inset(-slop, -slop) }.contains(x, y)) return Zone.PANEL
+        val height = resources.displayMetrics.heightPixels
+        return when {
+            rawY < height * 0.30f -> Zone.TOP
+            rawY > height * 0.70f -> Zone.BOTTOM
+            else -> Zone.FREEFORM
+        }
+    }
+
+    /** Highlights the zone under the finger and moves the dragged icon there. */
+    fun updateForDrag(rawX: Float, rawY: Float, hapticEnabled: Boolean): Zone {
+        if (dragIcon.visibility == View.VISIBLE) {
+            val origin = IntArray(2).also(::getLocationOnScreen)
+            dragIcon.translationX = rawX - origin[0] - dragIcon.width / 2f
+            dragIcon.translationY = rawY - origin[1] - dragIcon.height / 2f
+        }
+        val zone = zoneAt(rawX, rawY)
+        if (zone != activeZone) applySelection(zone, animate = true, withHaptic = hapticEnabled)
+        return zone
+    }
+
+    /** Hides the side column and the dragged icon. */
+    fun clearColumn() {
+        hasStrip = false
+        columnSide = 0
+        stripView.visibility = View.GONE
+        cancelView.visibility = View.GONE
+        dragIcon.visibility = View.GONE
+        dragIcon.setImageDrawable(null)
+        applySafeInsets(insetTop, insetBottom)
     }
 
     override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
@@ -104,13 +224,15 @@ class DragDropOverlayView(context: Context) : FrameLayout(context) {
     }
 
     private fun applySafeInsets(topInset: Int, bottomInset: Int) {
+        insetTop = topInset
+        insetBottom = bottomInset
         val hPad = dp(20)
         val fallbackTop = dp(36)
         val fallbackBottom = dp(28)
         stack.setPadding(
-            hPad,
+            if (columnSide > 0 && !columnRight) columnSide else hPad,
             maxOf(topInset + dp(12), fallbackTop),
-            hPad,
+            if (columnSide > 0 && columnRight) columnSide else hPad,
             maxOf(bottomInset + dp(14), fallbackBottom)
         )
     }
@@ -155,6 +277,13 @@ class DragDropOverlayView(context: Context) : FrameLayout(context) {
             }
             performHapticFeedback(code)
         }
+        val surface = if (isDarkSurface) 0xD6151822.toInt() else 0xEBF6F7FB.toInt()
+        val outline = if (isDarkSurface) 0x3DFFFFFF else 0x2B0F172A
+        stripBg.setColor(surface)
+        stripBg.setStroke(dp(if (zone == Zone.PANEL) 2 else 1), if (zone == Zone.PANEL) accentColor else outline)
+        cancelBg.setColor(surface)
+        cancelBg.setStroke(dp(if (zone == Zone.CANCEL) 2 else 1), if (zone == Zone.CANCEL) accentColor else outline)
+        cancelView.setTextColor(if (zone == Zone.CANCEL) accentColor else if (isDarkSurface) Color.WHITE else 0xFF0F172A.toInt())
         topCard.setZoneState(active = zone == Zone.TOP, dimmed = zone != Zone.NONE && zone != Zone.TOP, animate = animate)
         freeformCard.setZoneState(active = zone == Zone.FREEFORM, dimmed = zone != Zone.NONE && zone != Zone.FREEFORM, animate = animate)
         bottomCard.setZoneState(active = zone == Zone.BOTTOM, dimmed = zone != Zone.NONE && zone != Zone.BOTTOM, animate = animate)
@@ -394,8 +523,14 @@ class DragDropOverlayView(context: Context) : FrameLayout(context) {
                         fillPaint
                     )
                 }
-                Zone.NONE -> Unit
+                Zone.NONE, Zone.PANEL, Zone.CANCEL -> Unit
             }
         }
     }
+
+    companion object {
+        private const val STRIP_WIDTH_DP = 24
+        private const val CANCEL_SIZE_DP = 56
+    }
 }
+

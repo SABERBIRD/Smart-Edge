@@ -1228,13 +1228,23 @@ class AppPickerPanelView @JvmOverloads constructor(
                         }
                     }
 
+                    // Same as the pinned panel: hold and drag an app out to split or float it.
                     holder.itemView.setOnLongClickListener {
+                        if (isEditMode || !panelPrefs.dragToSplit) return@setOnLongClickListener false
                         val pos = holder.bindingAdapterPosition
                         if (pos == RecyclerView.NO_POSITION) return@setOnLongClickListener false
                         val entry = getItem(pos) as? PickerItem.App ?: return@setOnLongClickListener false
-                        setEditMode(true)
-                        if (!panelPrefs.isInPanel(entry.app.identifier)) {
-                            toggleAppSelection(entry.app, holder.ivCheck)
+                        if (entry.app.type != AppInfo.Type.APP) return@setOnLongClickListener false
+                        if (panelPrefs.hapticEnabled) {
+                            it.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                        }
+                        val clipData = android.content.ClipData.newPlainText("pkg", entry.app.packageName)
+                        val shadow = View.DragShadowBuilder(holder.ivIcon)
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
+                            it.startDragAndDrop(clipData, shadow, entry.app.packageName, 0)
+                        } else {
+                            @Suppress("DEPRECATION")
+                            it.startDrag(clipData, shadow, entry.app.packageName, 0)
                         }
                         true
                     }

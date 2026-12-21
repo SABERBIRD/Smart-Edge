@@ -792,6 +792,7 @@ class FloatingPanelService : Service() {
         val themedContext = android.view.ContextThemeWrapper(this, R.style.Theme_SidePanel_M3)
         sidePanelView = SidePanelView(themedContext).apply {
             widgetHost = this@FloatingPanelService.widgetHost
+            splitHost = this@FloatingPanelService.splitHost
             onClose = { closePanel() }
             onAppsChanged = {
                 refreshApps()
@@ -858,10 +859,9 @@ class FloatingPanelService : Service() {
             onToggleApp = { app, isSelected ->
                 if (isSelected) {
                     panelPrefs.addApp(app.identifier)
-                    closePicker()
-                    refreshApps {
-                        sidePanelView?.post { sidePanelView?.scrollToApp(app.identifier) }
-                    }
+                    // All Apps stays open for more picks; the panel shows the app once it closes.
+                    lastAddedApp = app.identifier
+                    refreshApps()
                 } else {
                     panelPrefs.removeApp(app.identifier)
                     refreshApps()
@@ -872,6 +872,8 @@ class FloatingPanelService : Service() {
     }
 
     private val sideRect = android.graphics.Rect()
+    private val dragOrigin = IntArray(2)
+    private var lastAddedApp: String? = null
     private val pickerRect = android.graphics.Rect()
 
     private fun initRootLayout() {
@@ -974,39 +976,34 @@ class FloatingPanelService : Service() {
             setOnDragListener { v, event ->
                 when (event.action) {
                     android.view.DragEvent.ACTION_DRAG_STARTED -> {
+                        v.getLocationOnScreen(dragOrigin)
                         showDragOverlay(true)
                         true
                     }
                     android.view.DragEvent.ACTION_DRAG_LOCATION -> {
-                        updateDragOverlay(event.y, v.height)
+                        dragOverlay?.updateForDrag(
+                            event.x + dragOrigin[0],
+                            event.y + dragOrigin[1],
+                            panelPrefs.hapticEnabled
+                        )
                         true
                     }
                     android.view.DragEvent.ACTION_DROP -> {
+                        val zone = dragOverlay?.zoneAt(event.x + dragOrigin[0], event.y + dragOrigin[1])
                         showDragOverlay(false) // Hide immediately on drop
                         val packageName = event.localState as? String
-                        if (packageName != null) {
-                            val dropY = event.y
-                            val screenHeight = v.height
-                            
-                            val mode = when {
-                                dropY < screenHeight * 0.30 -> SplitScreenHelper.MODE_TOP
-                                dropY > screenHeight * 0.70 -> SplitScreenHelper.MODE_BOTTOM
+                        val mode = if (zone != null) {
+                            splitModeFor(zone)
+                        } else {
+                            when {
+                                event.y < v.height * 0.30 -> SplitScreenHelper.MODE_TOP
+                                event.y > v.height * 0.70 -> SplitScreenHelper.MODE_BOTTOM
                                 else -> SplitScreenHelper.MODE_FREEFORM
                             }
-                            
-                            if (mode == SplitScreenHelper.MODE_FREEFORM || !isAccessibilityServiceEnabled()) {
-                                this@FloatingPanelService.handler.postDelayed({
-                                    SplitScreenHelper.launchApp(this@FloatingPanelService, packageName, mode)
-                                }, 180L)
-                            } else {
-                                val splitIntent = Intent(this@FloatingPanelService, PanelAccessibilityService::class.java).apply {
-                                    action = PanelAccessibilityService.ACTION_SPLIT_SCREEN
-                                    putExtra(PanelAccessibilityService.EXTRA_PKG, packageName)
-                                    putExtra(PanelAccessibilityService.EXTRA_MODE, mode)
-                                }
-                                startService(splitIntent)
-                            }
                         }
+                        // Dropping on the cancel target ends the drag without launching anything.
+                        if (packageName == null || mode == null) return@setOnDragListener false
+                        launchDropped(packageName, mode)
                         true
                     }
                     android.view.DragEvent.ACTION_DRAG_ENDED -> {
@@ -1285,6 +1282,8 @@ class FloatingPanelService : Service() {
         }
         // The pinned panel returns underneath while All Apps animates out above it.
         if (isPanelOpen) sidePanelView?.visibility = View.VISIBLE
+        lastAddedApp?.let { id -> sidePanelView?.post { sidePanelView?.scrollToApp(id) } }
+        lastAddedApp = null
         pickerPanelView?.let { picker ->
             picker.setEditMode(false)
             picker.invalidateAppList()
@@ -1427,11 +1426,72 @@ class FloatingPanelService : Service() {
         )
     }
 
-    private fun showDragOverlay(show: Boolean) {
+    private fun splitModeFor(zone: DragDropOverlayView.Zone): Int? =
+        when (zone) {
+            DragDropOverlayView.Zone.TOP -> SplitScreenHelper.MODE_TOP
+            DragDropOverlayView.Zone.BOTTOM -> SplitScreenHelper.MODE_BOTTOM
+            DragDropOverlayView.Zone.FREEFORM -> SplitScreenHelper.MODE_FREEFORM
+            else -> null
+        }
+
+    private fun launchDropped(packageName: String, mode: Int) {
+        if (mode == SplitScreenHelper.MODE_FREEFORM || !isAccessibilityServiceEnabled()) {
+            handler.postDelayed({
+                SplitScreenHelper.launchApp(this, packageName, mode)
+            }, 180L)
+        } else {
+            val splitIntent = Intent(this, PanelAccessibilityService::class.java).apply {
+                action = PanelAccessibilityService.ACTION_SPLIT_SCREEN
+                putExtra(PanelAccessibilityService.EXTRA_PKG, packageName)
+                putExtra(PanelAccessibilityService.EXTRA_MODE, mode)
+            }
+            startService(splitIntent)
+        }
+    }
+
+    /** Pinned-grid drags that leave the panel: the panel shrinks to a strip beside the zones. */
+    private val splitHost = object : PanelGridLayout.SplitDragHost {
+        private var packageName: String? = null
+
+        override fun isOutsidePanel(rawX: Float, rawY: Float): Boolean {
+            val bounds = sidePanelView?.panelBounds() ?: return false
+            return !bounds.contains(rawX.toInt(), rawY.toInt())
+        }
+
+        override fun onSplitDragStart(app: AppInfo, icon: android.graphics.drawable.Drawable?, rawX: Float, rawY: Float) {
+            packageName = app.packageName
+            resetAutoCloseTimer()
+            showDragOverlay(true, strip = true, icon = icon)
+            dragOverlay?.updateForDrag(rawX, rawY, panelPrefs.hapticEnabled)
+        }
+
+        override fun onSplitDragMove(rawX: Float, rawY: Float): Boolean {
+            resetAutoCloseTimer()
+            val zone = dragOverlay?.updateForDrag(rawX, rawY, panelPrefs.hapticEnabled)
+            if (zone != DragDropOverlayView.Zone.PANEL) return false
+            packageName = null
+            showDragOverlay(false)
+            return true
+        }
+
+        override fun onSplitDragEnd(rawX: Float, rawY: Float, drop: Boolean) {
+            val pkg = packageName
+            packageName = null
+            val zone = dragOverlay?.zoneAt(rawX, rawY)
+            showDragOverlay(false)
+            val mode = zone?.let { splitModeFor(it) }
+            if (!drop || pkg == null || mode == null) return
+            launchDropped(pkg, mode)
+            handler.postDelayed({ closePanel(immediate = true) }, 80L)
+        }
+    }
+
+    private fun showDragOverlay(show: Boolean, strip: Boolean = false, icon: android.graphics.drawable.Drawable? = null) {
         if (show) {
             initDragOverlay()
             val overlay = dragOverlay ?: return
             overlay.refreshTheme(panelPrefs)
+            overlay.configure(isPanelOpenedFromRight, dragSource(strip), strip, icon)
             if (!overlay.isAttachedToWindow && dragOverlayParams != null) {
                 try {
                     windowManager.addView(overlay, dragOverlayParams)
@@ -1441,13 +1501,14 @@ class FloatingPanelService : Service() {
             overlay.animate().cancel()
             overlay.alpha = 0f
             overlay.animate().alpha(1f).setDuration(180).start()
-            setDragPanelReceded(true)
+            setDragPanelReceded(true, hidden = strip)
         } else {
             setDragPanelReceded(false)
             val overlay = dragOverlay ?: return
             overlay.resetSelection()
             overlay.animate().cancel()
             overlay.animate().alpha(0f).setDuration(170).withEndAction {
+                overlay.clearColumn()
                 overlay.visibility = View.GONE
                 if (overlay.isAttachedToWindow) {
                     try {
@@ -1458,8 +1519,20 @@ class FloatingPanelService : Service() {
         }
     }
 
-    private fun setDragPanelReceded(receded: Boolean) {
-        val targetAlpha = if (receded) 0.16f else 1f
+    /** Where the drag started on screen: the pinned panel, or All Apps at mid height. */
+    private fun dragSource(pinned: Boolean): android.graphics.Rect {
+        if (pinned) sidePanelView?.panelBounds()?.let { return it }
+        val bounds = android.graphics.Rect()
+        pickerPanelView?.getGlobalVisibleRect(bounds)
+        val middle = resources.displayMetrics.heightPixels / 2
+        bounds.top = middle
+        bounds.bottom = middle
+        return bounds
+    }
+
+    private fun setDragPanelReceded(receded: Boolean, hidden: Boolean = false) {
+        // A pinned drag hides the panel; the overlay draws it as a strip instead.
+        val targetAlpha = if (!receded) 1f else if (hidden) 0f else 0.16f
         val targetScale = if (receded) 0.96f else 1f
         listOfNotNull(sidePanelView, pickerPanelView).forEach { panel ->
             if (panel.visibility == View.VISIBLE) {
@@ -1476,10 +1549,6 @@ class FloatingPanelService : Service() {
                 panel.scaleY = 1f
             }
         }
-    }
-
-    private fun updateDragOverlay(y: Float, screenHeight: Int) {
-        dragOverlay?.updateForDragY(y, screenHeight, panelPrefs.hapticEnabled)
     }
 
     fun adjustVolume(delta: Int) {

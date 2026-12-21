@@ -44,7 +44,22 @@ class SidePanelView @JvmOverloads constructor(
     var widgetHost: android.appwidget.AppWidgetHost?
         get() = binding.panelGrid.host
         set(value) { binding.panelGrid.host = value }
+    var splitHost: PanelGridLayout.SplitDragHost?
+        get() = binding.panelGrid.splitHost
+        set(value) { binding.panelGrid.splitHost = value }
     fun refreshGrid() = binding.panelGrid.display(adapter, navigationStack.isNotEmpty())
+
+    /** The visible panel on screen, used to tell when a dragged icon leaves it. */
+    fun panelBounds(): android.graphics.Rect {
+        val location = IntArray(2)
+        binding.panelCard.getLocationOnScreen(location)
+        return android.graphics.Rect(
+            location[0],
+            location[1],
+            location[0] + binding.panelCard.width,
+            location[1] + binding.panelCard.height
+        )
+    }
 
     val isGridEditing get() = binding.panelGrid.editing
 
@@ -52,6 +67,9 @@ class SidePanelView @JvmOverloads constructor(
         val editing = enabled && navigationStack.isEmpty()
         if (binding.panelGrid.editing == editing) return
         binding.panelGrid.editing = editing
+        binding.btnEditPanel.setImageResource(if (editing) R.drawable.ic_check else R.drawable.ic_edit_pen)
+        binding.btnEditPanel.contentDescription =
+            context.getString(if (editing) R.string.picker_btn_done else R.string.picker_btn_edit)
         if (!editing && panelPrefs.rememberScroll) {
             val previous = panelPrefs.lastSidebarScroll
             binding.rvPanelApps.post {
@@ -152,8 +170,6 @@ class SidePanelView @JvmOverloads constructor(
         }
 
         binding.panelGrid.onRemoved = { refreshGrid(); onAppsChanged?.invoke() }
-        binding.panelGrid.onSelect = { setGridEditing(true) }
-        binding.panelGrid.onEditClick = { onAddClick?.invoke(true) }
         binding.panelGrid.scroller = binding.rvPanelApps
         binding.rvPanelApps.setOnScrollChangeListener { _, _, y, _, _ ->
             if (panelPrefs.rememberScroll && !binding.panelGrid.editing) panelPrefs.lastSidebarScroll = y
@@ -165,7 +181,16 @@ class SidePanelView @JvmOverloads constructor(
                 it.performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK)
             }
             SpringAnimator.scalePulse(it)
-            onAddClick?.invoke(false)
+            // While editing, All Apps opens with its plus and check marks.
+            onAddClick?.invoke(binding.panelGrid.editing)
+        }
+
+        binding.btnEditPanel.setOnClickListener {
+            if (panelPrefs.hapticEnabled) {
+                it.performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK)
+            }
+            SpringAnimator.scalePulse(it)
+            setGridEditing(!binding.panelGrid.editing)
         }
 
         binding.btnScreenshot.setOnClickListener {
@@ -357,6 +382,10 @@ class SidePanelView @JvmOverloads constructor(
     fun updateSideLayout() {
         val isRight = panelPrefs.panelSide == PanelPreferences.SIDE_RIGHT
         binding.btnClose.rotation = if (isRight) 180f else 0f
+        // One column is too narrow for the pencil and the chevron side by side.
+        binding.bottomBar.orientation =
+            if (store.grid.columns == 1) android.widget.LinearLayout.VERTICAL
+            else android.widget.LinearLayout.HORIZONTAL
 
         val scale = getFinalScaleFactor()
         val lp = binding.panelCard.layoutParams
@@ -446,6 +475,7 @@ class SidePanelView @JvmOverloads constructor(
         val inFolder = navigationStack.isNotEmpty()
         binding.btnBack.visibility = if (inFolder) View.VISIBLE else View.GONE
         binding.btnClose.visibility = if (inFolder || !panelPrefs.showBottomArrow) View.GONE else View.VISIBLE
+        binding.btnEditPanel.visibility = if (inFolder) View.GONE else View.VISIBLE
         applyTheme()
         updateSideLayout()
     }
@@ -521,6 +551,7 @@ class SidePanelView @JvmOverloads constructor(
             val controlTint = if (style.hasCustomAccent) ColorStateList.valueOf(style.customAccent) else ColorStateList.valueOf(onSurfaceColor)
             val iconColorList = ColorStateList.valueOf(onSurfaceColor)
             binding.btnClose.imageTintList = controlTint
+            binding.btnEditPanel.imageTintList = controlTint
             binding.btnScreenshot.imageTintList = iconColorList
             binding.btnVolumeUp.imageTintList = iconColorList
             binding.btnVolumeDown.imageTintList = iconColorList

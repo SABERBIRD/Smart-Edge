@@ -14,21 +14,39 @@ The fork adds only:
 
 Everything else stays as in upstream (Imtiaz-Official/Smart-Edge).
 
-## Long press on the pinned panel
+## Holding and editing (same on both panels)
 
-Long press follows the original "Drag to Split-Screen" switch, as upstream does:
+Agreed on 21.12.2026 from the mockup, based on the Samsung edge panel (drag an
+app to the top or bottom for split screen, to the centre for a pop-up window;
+pencil to edit) and the Pixel launcher (touch and drag moves an item).
 
-- **Switch on:** long press on an app starts the original split-screen /
-  freeform drag (the three drop zones). Long press on widgets, folders and
-  tools does nothing. The grid is edited through the pencil tile, which is
-  always shown after the last item.
-- **Switch off:** long press edits the grid (pick up and move). The pencil
-  tile appears only while editing and opens All Apps to add apps or widgets.
+- **Tap** opens the app, as in upstream.
+- **Hold** always picks the item up. Releasing it without moving does nothing.
+- **Pinned panel, drag inside the panel:** moves the icon or widget on the grid
+  at once, with no edit mode.
+- **Drag an app past the panel's edge** (only with "Drag to Split-Screen" on):
+  the panel shrinks to a narrow strip on its screen-edge side and the Top /
+  Window / Bottom zones fill the rest of the screen. A small cancel circle sits
+  next to the strip.
+  - Drop on a zone: split top, floating window, split bottom (upstream logic).
+  - Drop on the cancel circle: nothing happens, the panel comes back.
+  - Drag back onto the strip: the panel comes back and the icon keeps moving on
+    the grid.
+  - The panel is never as tall as the screen, so there is room to leave it even
+    with 8 columns.
+- **All Apps, hold and drag** (only with the switch on): the same zones and
+  cancel circle. With the switch off, holding does nothing there.
+- **Editing the pinned panel:** the pencil button sits in the bottom row next to
+  the All Apps arrow (stacked under it in one column). It turns on edit mode
+  (remove marks, widget resize) and becomes a check mark to finish. The grid has
+  no edit tile any more. The arrow opens All Apps; during edit mode it opens
+  All Apps with its plus and check marks.
+- **All Apps "Edit":** plus adds the app and becomes a check mark, the check
+  mark removes it. The list stays open; "Done" closes it and the pinned panel
+  scrolls to the last added app.
 
 ## All Apps
 
-- Long press on an app in All Apps enters edit mode and pins the app.
-  Upstream does nothing on this long press, so no original behaviour is lost.
 - The column choice for All Apps (2 or 3) is a slider in a dialog
   (requested by the owner).
 - All Apps opens and closes with the original spring animations; the pinned
