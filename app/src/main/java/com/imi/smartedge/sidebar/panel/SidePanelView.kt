@@ -17,8 +17,6 @@ import android.widget.TextView
 import androidx.core.graphics.ColorUtils
 import androidx.dynamicanimation.animation.SpringAnimation
 import androidx.dynamicanimation.animation.SpringForce
-import androidx.recyclerview.widget.GridLayoutManager
-import androidx.recyclerview.widget.LinearLayoutManager
 import com.imi.smartedge.sidebar.panel.databinding.SidePanelLayoutBinding
 
 /**
@@ -40,8 +38,30 @@ class SidePanelView @JvmOverloads constructor(
     private val binding: SidePanelLayoutBinding = SidePanelLayoutBinding.inflate(LayoutInflater.from(context), this, true)
     private val adapter: PanelAppsAdapter
     private val panelPrefs = PanelPreferences(context)
-    private var currentCols = 1
-    private var isPickerOpenInternal = false
+    private val store = PanelGridStore(context)
+    val panelPixelWidth get() = binding.panelCard.layoutParams.width
+    val panelPixelHeight get() = binding.panelCard.height
+    var widgetHost: android.appwidget.AppWidgetHost?
+        get() = binding.panelGrid.host
+        set(value) { binding.panelGrid.host = value }
+    fun refreshGrid() = binding.panelGrid.display(adapter,navigationStack.isNotEmpty())
+
+    val isGridEditing get() = binding.panelGrid.editing
+
+    fun setGridEditing(enabled: Boolean) {
+        val editing = enabled && navigationStack.isEmpty()
+        if (binding.panelGrid.editing == editing) return
+        binding.panelGrid.editing = editing
+        binding.panelGrid.showEditButton = editing
+        if (!editing && panelPrefs.rememberScroll) {
+            val previous = panelPrefs.lastSidebarScroll
+            binding.rvPanelApps.post {
+                if (!binding.panelGrid.editing && navigationStack.isEmpty()) {
+                    binding.rvPanelApps.scrollTo(0, previous)
+                }
+            }
+        }
+    }
     
     // Track folder navigation
     private val navigationStack = java.util.ArrayDeque<String>()
@@ -94,7 +114,7 @@ class SidePanelView @JvmOverloads constructor(
     })
 
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
-        gestureDetector.onTouchEvent(ev)
+        if (!binding.panelGrid.editing && !binding.panelGrid.isDragging) gestureDetector.onTouchEvent(ev)
         return super.dispatchTouchEvent(ev)
     }
 
@@ -132,68 +152,13 @@ class SidePanelView @JvmOverloads constructor(
             navigateBack()
         }
 
-        currentCols = panelPrefs.panelColumns
-        adapter.setColumns(currentCols)
-        binding.rvPanelApps.layoutManager = GridLayoutManager(context, currentCols)
-        binding.rvPanelApps.adapter = adapter
-
-        binding.rvPanelApps.setHasFixedSize(false)
-        binding.rvPanelApps.isNestedScrollingEnabled = false
-        binding.rvPanelApps.setItemViewCacheSize(0)
-        (binding.rvPanelApps.itemAnimator as? androidx.recyclerview.widget.SimpleItemAnimator)?.supportsChangeAnimations = true
-        binding.rvPanelApps.recycledViewPool.setMaxRecycledViews(0, 0)
-
-        binding.rvPanelApps.addOnScrollListener(object : androidx.recyclerview.widget.RecyclerView.OnScrollListener() {
-            override fun onScrolled(recyclerView: androidx.recyclerview.widget.RecyclerView, dx: Int, dy: Int) {
-                if (panelPrefs.rememberScroll) {
-                    panelPrefs.lastSidebarScroll = recyclerView.computeVerticalScrollOffset()
-                }
-            }
-        })
-
-        val itemTouchHelper = androidx.recyclerview.widget.ItemTouchHelper(object : androidx.recyclerview.widget.ItemTouchHelper.SimpleCallback(
-            androidx.recyclerview.widget.ItemTouchHelper.UP or androidx.recyclerview.widget.ItemTouchHelper.DOWN or 
-            androidx.recyclerview.widget.ItemTouchHelper.LEFT or androidx.recyclerview.widget.ItemTouchHelper.RIGHT,
-            0
-        ) {
-            override fun isLongPressDragEnabled(): Boolean {
-                return true
-            }
-
-            override fun onMove(
-                recyclerView: androidx.recyclerview.widget.RecyclerView,
-                viewHolder: androidx.recyclerview.widget.RecyclerView.ViewHolder,
-                target: androidx.recyclerview.widget.RecyclerView.ViewHolder
-            ): Boolean {
-                if (viewHolder is PanelAppsAdapter.AddViewHolder) return false
-                val from = viewHolder.bindingAdapterPosition
-                var to = target.bindingAdapterPosition
-                
-                if (target is PanelAppsAdapter.AddViewHolder) {
-                    // Snap to the last available app position
-                    to = adapter.itemCount - 2
-                }
-                
-                if (from == androidx.recyclerview.widget.RecyclerView.NO_POSITION || to == androidx.recyclerview.widget.RecyclerView.NO_POSITION) return false
-                if (from == to) return false
-                
-                adapter.moveItem(from, to)
-                return true
-            }
-
-            override fun onSwiped(viewHolder: androidx.recyclerview.widget.RecyclerView.ViewHolder, direction: Int) {}
-
-            override fun clearView(recyclerView: androidx.recyclerview.widget.RecyclerView, viewHolder: androidx.recyclerview.widget.RecyclerView.ViewHolder) {
-                super.clearView(recyclerView, viewHolder)
-                val apps = adapter.getApps()
-                val identifiers = apps.map { it.identifier }.filter { it != "smartedge.tool.tools" }
-                
-                panelPrefs.setPanelApps(identifiers)
-                updateSideLayout()
-            }
-        })
-        itemTouchHelper.attachToRecyclerView(binding.rvPanelApps)
-
+        binding.panelGrid.onRemoved = { refreshGrid(); onAppsChanged?.invoke() }
+        binding.panelGrid.onSelect = { setGridEditing(true) }
+        binding.panelGrid.onEditClick = { onAddClick?.invoke(true) }
+        binding.panelGrid.scroller = binding.rvPanelApps
+        binding.rvPanelApps.setOnScrollChangeListener { _, _, y, _, _ ->
+            if (panelPrefs.rememberScroll && !binding.panelGrid.editing) panelPrefs.lastSidebarScroll = y
+        }
         updateSideLayout()
 
         binding.btnClose.setOnClickListener {
@@ -397,14 +362,8 @@ class SidePanelView @JvmOverloads constructor(
         val scale = getFinalScaleFactor()
         val lp = binding.panelCard.layoutParams
         
-        // Scale only the icon area, keeping the padding/chrome fixed
-        val newWidthDp = if (currentCols == 2) {
-            52f + (88f * scale)
-        } else {
-            32f + (40f * scale)
-        }
-        
-        lp.width = context.dpToPx(newWidthDp.toInt())
+        lp.width = (store.cellWidth * store.grid.columns + context.dpToPx(16))
+            .coerceAtMost(resources.displayMetrics.widthPixels - context.dpToPx(24))
         binding.panelCard.layoutParams = lp
 
         // Calculate maximum allowed height for the RecyclerView to ensure the panel fits on screen
@@ -434,7 +393,6 @@ class SidePanelView @JvmOverloads constructor(
         // Apply dynamic height using ConstraintLayout's max-height constraint instead of brittle manual item height guessing
         val rvLp = binding.rvPanelApps.layoutParams
         val maxRvHeightPx = context.dpToPx((targetRvHeightDp * scale).toInt())
-        
         val constraintSet = androidx.constraintlayout.widget.ConstraintSet()
         constraintSet.clone(binding.panelCard)
         constraintSet.constrainMaxHeight(binding.rvPanelApps.id, maxRvHeightPx)
@@ -463,58 +421,15 @@ class SidePanelView @JvmOverloads constructor(
         }
     }
 
-    fun scrollToTop() {
-        binding.rvPanelApps.scrollToPosition(0)
-    }
+    fun revealWidget(id: Int) = binding.panelGrid.revealWidget(id)
 
-    fun scrollToBottom() {
-        val count = adapter.itemCount
-        if (count > 0) binding.rvPanelApps.scrollToPosition(count - 1)
-    }
-
-    fun scrollToApp(identifier: String) {
-        binding.rvPanelApps.post {
-            val apps = adapter.currentList
-            val index = apps.indexOfFirst { it.identifier == identifier }
-            if (index != -1) {
-                val targetPos = if (adapter.showAddButton) (index + 1).coerceAtMost(adapter.itemCount - 1) else index
-                val lm = binding.rvPanelApps.layoutManager as? LinearLayoutManager
-                if (lm != null) {
-                    val scroller = object : androidx.recyclerview.widget.LinearSmoothScroller(context) {
-                        override fun calculateSpeedPerPixel(displayMetrics: android.util.DisplayMetrics): Float {
-                            // 120ms per inch gives a gentle, relaxed glide down to the added app
-                            return 120f / displayMetrics.densityDpi
-                        }
-                        override fun getVerticalSnapPreference(): Int {
-                            return SNAP_TO_END
-                        }
-                    }
-                    scroller.targetPosition = targetPos
-                    lm.startSmoothScroll(scroller)
-                } else {
-                    binding.rvPanelApps.smoothScrollToPosition(targetPos)
-                }
-                adapter.highlightItem(identifier)
-            }
-        }
-    }
+    fun scrollToTop() = binding.rvPanelApps.smoothScrollTo(0,0)
+    fun scrollToBottom() = binding.rvPanelApps.smoothScrollTo(0,binding.panelGrid.height)
+    fun scrollToApp(identifier: String) = binding.rvPanelApps.smoothScrollTo(0,binding.panelGrid.rowOf(identifier)*store.cellHeight)
 
     fun animatePickerToggle(isOpen: Boolean) {
-        isPickerOpenInternal = isOpen
         val targetRotation = if (isOpen) 90f else (if (panelPrefs.panelSide == PanelPreferences.SIDE_RIGHT) 180f else 0f)
         springRotation.animateToFinalPosition(targetRotation)
-    }
-
-    fun setColumns(cols: Int) {
-        currentCols = cols
-        adapter.setColumns(cols)
-        (binding.rvPanelApps.layoutManager as? GridLayoutManager)?.spanCount = currentCols
-        updateSideLayout()
-    }
-
-    fun setEditButtonVisible(visible: Boolean) {
-        adapter.setShowAddButton(visible)
-        updateSideLayout()
     }
 
     fun navigateBack() {
@@ -539,36 +454,26 @@ class SidePanelView @JvmOverloads constructor(
     }
 
     fun setApps(apps: List<AppInfo>, onComplete: (() -> Unit)? = null) {
-        adapter.submitList(apps) {
-            updateSideLayout()
-            
-            // Restore scroll position if enabled (only for root level)
-            if (panelPrefs.rememberScroll && navigationStack.isEmpty() && isAttachedToWindow) {
-                binding.rvPanelApps.post {
-                    binding.rvPanelApps.scrollBy(0, panelPrefs.lastSidebarScroll)
+        val previous = panelPrefs.lastSidebarScroll
+        adapter.submitList(apps)
+        refreshGrid()
+        updateSideLayout()
+        if (panelPrefs.rememberScroll && navigationStack.isEmpty()) {
+            binding.rvPanelApps.post {
+                if (!binding.panelGrid.editing && navigationStack.isEmpty()) {
+                    binding.rvPanelApps.scrollTo(0, previous)
                 }
             }
-            
-            onComplete?.invoke()
         }
+        onComplete?.invoke()
     }
 
     fun updateStyles() {
-        if (!isPickerOpenInternal) {
-            val isGameMode = false // panelPrefs.getGameApps().contains(panelPrefs.currentForegroundPackage)
-            currentCols = if (isGameMode) 2 else panelPrefs.panelColumns
-            (binding.rvPanelApps.layoutManager as? GridLayoutManager)?.spanCount = currentCols
-            adapter.setColumns(currentCols)
-        }
-        binding.rvPanelApps.recycledViewPool.clear()
-        adapter.notifyDataSetChanged()
         applyTheme()
         updateSideLayout()
+        refreshGrid()
     }
-
-    fun refreshIcons() {
-        adapter.refreshIcons()
-    }
+    fun refreshIcons() = refreshGrid()
 
     fun applyTheme() {
         val inFolder = navigationStack.isNotEmpty()
