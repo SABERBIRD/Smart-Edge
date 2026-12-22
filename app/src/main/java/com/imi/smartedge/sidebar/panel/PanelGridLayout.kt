@@ -246,9 +246,19 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
 
     override fun onMeasure(widthSpec: Int, heightSpec: Int) {
         val w = MeasureSpec.getSize(widthSpec)
-        setMeasuredDimension(w, displayRows() * ch)
+        // The upstream edit tile is taller than an icon cell; it is last, so the grid grows by
+        // the difference instead of cutting the tile off.
+        var extra = 0
         for ((key, v) in views) {
             val c = (preview ?: positions)[key] ?: continue
+            if (key == ADD_KEY) {
+                v.measure(
+                    MeasureSpec.makeMeasureSpec(c.w * w / cols, MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
+                )
+                extra = (v.measuredHeight - ch).coerceAtLeast(0)
+                continue
+            }
             if (v is WidgetTile) {
                 v.setSpan(c, committed = false)
             } else {
@@ -269,6 +279,7 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
                 MeasureSpec.makeMeasureSpec(c.h * ch, MeasureSpec.EXACTLY),
             )
         }
+        setMeasuredDimension(w, displayRows() * ch + extra)
     }
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
