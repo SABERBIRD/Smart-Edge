@@ -65,15 +65,29 @@ pencil to edit) and the Pixel launcher (touch and drag moves an item).
 
 ## Where each change goes
 
-- **Feature lines:** the keyboard fix and the grid with widgets. A bug that our
-  own changes caused is fixed together with the feature it belongs to.
-- **Upstream bug fixes:** a bug that also exists in upstream and has nothing to
-  do with our features (for example the All Apps list flashing before its entry
-  animation) gets its own commit on the branch `fix/upstream-bugs`, made from
-  upstream `main`. It can become its own PR or one "bug fixes" PR, separate from
-  the feature PRs.
-- **Test build:** `claude/gridtest-1.4` combines everything, so every fix is
-  also committed there.
+Agreed on 22.12.2026. Four PRs to upstream, in this order; each later one is
+built on the previous one:
+
+1. **Bug fixes.** Bugs that also exist in upstream: the keyboard fix and the
+   fixes on the branch `fix/upstream-bugs` (for example the All Apps flicker).
+   No separate keyboard PR.
+2. **Grid only.** The pinned panel changes from fixed columns to a grid, plus
+   the grid settings with previews for the pinned panel and for All Apps.
+   All Apps opens in place of the pinned panel, because the wider grid and
+   All Apps no longer fit side by side. No dragging on the grid: a new icon
+   fills the first free cell, and removing an icon shifts the rest to close
+   the gap, so icons always sit together in order, as in upstream.
+3. **Our interface.** Hold-and-drag on both panels, edit mode, the pencil and
+   arrow buttons and their placement, the split / window / cancel / back drop
+   targets, and the All Apps changes.
+4. **Widgets.** Widget support and all of its interface together (adding,
+   moving, resizing, the widgets tab), built on PR 3. Widgets are listed in our
+   own tab; no system widget picker window is used.
+
+A bug that our own changes cause is fixed in the PR it belongs to. The test
+build `claude/gridtest-1.4` combines everything, so every fix is also
+committed there. The branches will be split this way only when the PRs are
+prepared.
 
 ## Test builds only (not for upstream)
 
