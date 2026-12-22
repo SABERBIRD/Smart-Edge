@@ -42,8 +42,9 @@ pencil to edit) and the Pixel launcher (touch and drag moves an item).
   no edit tile any more. The arrow opens All Apps; during edit mode it opens
   All Apps with its plus and check marks.
 - **All Apps "Edit":** plus adds the app and becomes a check mark, the check
-  mark removes it. The list stays open; "Done" closes it and the pinned panel
-  scrolls to the last added app.
+  mark removes it. "Done" ends edit mode and the list stays open, as in
+  upstream. When All Apps closes, the pinned panel scrolls to the last added
+  app.
 
 ## All Apps
 

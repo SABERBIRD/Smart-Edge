@@ -263,7 +263,7 @@ class AppPickerPanelView @JvmOverloads constructor(
         }
 
         btnEdit.setOnClickListener {
-            if (isEditMode) onClose?.invoke() else setEditMode(true)
+            setEditMode(!isEditMode)
         }
 
         etSearch.addTextChangedListener(object : TextWatcher {
