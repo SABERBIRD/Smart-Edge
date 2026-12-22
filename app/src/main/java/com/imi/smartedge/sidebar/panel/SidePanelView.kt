@@ -15,6 +15,7 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.core.graphics.ColorUtils
+import androidx.core.view.doOnNextLayout
 import androidx.dynamicanimation.animation.SpringAnimation
 import androidx.dynamicanimation.animation.SpringForce
 import com.imi.smartedge.sidebar.panel.databinding.SidePanelLayoutBinding
@@ -62,6 +63,8 @@ class SidePanelView @JvmOverloads constructor(
      */
     fun setPickerOpen(open: Boolean) {
         if (pickerOpen == open) return
+        // The grid comes back exactly where it was; the column always shows its end, as upstream.
+        if (open) gridScrollBeforePicker = binding.rvPanelApps.scrollY
         pickerOpen = open
         if (open) setGridEditing(false)
         adapter.setShowAddButton(open)
@@ -73,8 +76,15 @@ class SidePanelView @JvmOverloads constructor(
         }
         refreshGrid()
         updateSideLayout()
-        if (open) binding.rvPanelApps.post { scrollToBottom() }
+        val target = if (open) null else gridScrollBeforePicker
+        binding.panelGrid.doOnNextLayout {
+            if (pickerOpen != open) return@doOnNextLayout
+            if (target == null) binding.rvPanelApps.scrollTo(0, binding.panelGrid.height)
+            else binding.rvPanelApps.scrollTo(0, target)
+        }
     }
+
+    private var gridScrollBeforePicker = 0
 
     /** The visible panel on screen, used to tell when a dragged icon leaves it. */
     fun panelBounds(): android.graphics.Rect {
@@ -201,7 +211,8 @@ class SidePanelView @JvmOverloads constructor(
         binding.panelGrid.onEditDone = { setGridEditing(false) }
         binding.panelGrid.scroller = binding.rvPanelApps
         binding.rvPanelApps.setOnScrollChangeListener { _, _, y, _, _ ->
-            if (panelPrefs.rememberScroll && !binding.panelGrid.editing) panelPrefs.lastSidebarScroll = y
+            // The one-column state while All Apps is open is not the panel's own scroll position.
+            if (panelPrefs.rememberScroll && !binding.panelGrid.editing && !pickerOpen) panelPrefs.lastSidebarScroll = y
         }
         updateSideLayout()
 
@@ -563,9 +574,14 @@ class SidePanelView @JvmOverloads constructor(
         adapter.submitList(apps)
         refreshGrid()
         updateSideLayout()
-        if (panelPrefs.rememberScroll && navigationStack.isEmpty()) {
+        if (pickerOpen) {
+            // A refresh while All Apps is open (an app added or removed) keeps the column at its end.
+            binding.panelGrid.doOnNextLayout {
+                if (pickerOpen) binding.rvPanelApps.scrollTo(0, binding.panelGrid.height)
+            }
+        } else if (panelPrefs.rememberScroll && navigationStack.isEmpty()) {
             binding.rvPanelApps.post {
-                if (!binding.panelGrid.editing && navigationStack.isEmpty()) {
+                if (!binding.panelGrid.editing && navigationStack.isEmpty() && !pickerOpen) {
                     binding.rvPanelApps.scrollTo(0, previous)
                 }
             }

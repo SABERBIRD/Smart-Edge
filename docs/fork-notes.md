@@ -68,6 +68,12 @@ and let go opens a menu).
   All Apps edit mode. In the column icons don't move, but dragging an app out
   to the split zones still works. When All Apps closes, the panel goes back to
   its full grid with a short width animation.
+- Scroll positions (agreed 22.12.2026): opening All Apps shows the end of the
+  column with the edit tile, as in upstream; closing it returns the full grid
+  exactly to where it was. The one-column state never becomes the remembered
+  scroll position. The edit tile keeps its full height at the end of the
+  column. (Upstream also kept the end-of-list position after closing; that
+  fix is on the bug-fix line.)
 - The pinned panel's bottom row is the upstream arrow alone, centred; the
   setting is the upstream "Show App Drawer Arrow" again.
 - All Apps keeps the upstream header "All Apps" with the Edit button. The
