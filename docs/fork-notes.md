@@ -7,8 +7,8 @@ Decisions agreed for this fork. Reviews check the code against this file.
 The fork adds only:
 
 - a full grid for the pinned panel (1–8 columns) with native Android widgets;
-- All Apps opening in place of the pinned panel, because the wider grid and
-  All Apps no longer fit side by side;
+- while All Apps is open, the pinned panel shrinks to one column as in upstream
+  (apps in order with no gaps, widgets hidden);
 - the fix for the keyboard reopening when the panel is swiped open from a
   visible keyboard.
 
@@ -16,18 +16,30 @@ Everything else stays as in upstream (Imtiaz-Official/Smart-Edge).
 
 ## Holding and editing (same on both panels)
 
-Agreed on 21.12.2026 from the mockup, based on the Samsung edge panel (drag an
-app to the top or bottom for split screen, to the centre for a pop-up window;
-pencil to edit) and the Pixel launcher (touch and drag moves an item).
+Agreed on 21–22.12.2026 from the mockups, based on the Samsung edge panel (drag
+an app to the top or bottom for split screen, to the centre for a pop-up
+window) and the Android home screen (Nothing, Pixel: hold and drag moves, hold
+and let go opens a menu).
 
 - **Tap** opens the app, as in upstream.
-- **Hold** always picks the item up. Releasing it without moving does nothing.
-- **Pinned panel, drag inside the panel:** moves the icon or widget on the grid
-  at once, with no edit mode.
-- **Hold a widget and let go without moving** (agreed 22.12.2026, as on the
-  Android home screen): edit mode opens with that widget selected, so its
-  resize frame shows. Holding an app and letting go still does nothing. A
-  widget may move a little under the finger, so it gets twice the usual slop
+- **Hold and drag** moves the icon or widget on the pinned grid at once, with
+  no edit mode. A drag that ends, even back on the same cell, just ends.
+- **Hold and let go without moving** opens the item's menu (agreed
+  22.12.2026), the same for icons and widgets:
+  - app: "App info" (Android's app settings) and "Remove from panel";
+  - shortcut, folder or tool: "Remove from panel";
+  - widget: "Resize", "Widget settings" (only when the widget has a settings
+    screen) and "Remove" (asks first, since the widget may lose its setup).
+  Choosing an item or touching outside closes the menu.
+- **Resize** shows the frame on that widget: drag inside it to move, drag a
+  handle to resize. There is no Done button: a tap outside the frame or Back
+  closes it, as on the home screen. The handles sit inside the widget (never
+  clipped by the panel edge), have a 48 dp touch area, and are excluded from
+  the system back gesture near the screen edge.
+- The pinned panel has no pencil any more: everything it did is in the menu.
+  Removing several apps at once is done with the check marks in All Apps edit
+  mode, as in upstream.
+- A widget may move a little under the finger, so it gets twice the usual slop
   before the hold is cancelled.
 - **Drag an app past the panel's edge** (only with "Drag to Split-Screen" on),
   agreed 22.12.2026: the panel hides fully and the zones fill the screen.
@@ -44,51 +56,53 @@ pencil to edit) and the Pixel launcher (touch and drag moves an item).
   - From All Apps the column holds only "Cancel", at full height.
 - **All Apps, hold and drag** (only with the switch on): the same zones. With
   the switch off, holding does nothing there.
-- **Bottom row** (both panels, agreed 22.12.2026): the All Apps arrow sits in
-  the corner on the panel's screen-edge side, the pencil in the opposite
-  corner. They swap with the side the panel was actually opened from (also
-  with "both sides"). When the panel is narrower than both buttons side by
-  side (about 100 dp, usually one column), the pencil stacks above the arrow.
-  Inside a folder only Back shows.
-- **One switch for both buttons:** Appearance → "Buttons at the bottom of the
-  panel" (the old "show arrow" setting) hides the arrow and the pencil on both
-  panels. Without them, icons still move by holding, and a widget is resized by
-  holding it and letting go. As in upstream, with the arrow hidden there is no
-  way into All Apps.
-- **Editing the pinned panel:** the pencil turns on edit mode (remove marks,
-  widget resize) and becomes a check mark to finish. The grid has no edit tile.
-  The arrow opens All Apps; during edit mode it opens All Apps with its plus
-  and check marks, and coming back from All Apps returns to edit mode.
-- **All Apps editing:** the same bottom row: the pencil (a check mark while
-  editing) and the arrow back to the pinned panel. The top header row with
-  "All apps" and the "Edit" button is gone; "Recommended" and "All apps" are
-  equal subheaders in the list. Plus adds the app and becomes a check mark,
-  the check mark removes it. The check mark at the bottom ends edit mode and
-  the list stays open, as in upstream. When All Apps closes, the pinned panel
-  scrolls to the last added app.
-- **Auto-close** waits while the pinned panel or All Apps is in edit mode and
-  while an app is being dragged.
+- **Auto-close** waits while a widget's resize frame is shown, while All Apps
+  is in edit mode and while an app is being dragged.
+
+## All Apps (agreed 22.12.2026: back to the upstream model)
+
+- The arrow opens All Apps beside the pinned panel, as in upstream. The pinned
+  panel stays visible and shrinks to one column: apps fill it in the grid's
+  reading order with no gaps, widgets are hidden, a long list scrolls. The
+  upstream edit tile (pencil) appears at the end of the column and turns on
+  All Apps edit mode. In the column icons don't move, but dragging an app out
+  to the split zones still works. When All Apps closes, the panel goes back to
+  its full grid with a short width animation.
+- The pinned panel's bottom row is the upstream arrow alone, centred; the
+  setting is the upstream "Show App Drawer Arrow" again.
+- All Apps keeps the upstream header "All Apps" with the Edit button. The
+  "Apps / Widgets" tabs appear only in edit mode. "Done" ends edit mode and
+  the list stays open, as in upstream.
+- The upstream All Apps gap (Interaction) and max height (Appearance) settings
+  work again.
+- The column choice for All Apps (2 or 3) is a slider in a dialog
+  (requested by the owner).
+- Back with All Apps open closes it on the first press, also when the search
+  field has focus but no keyboard is shown (upstream needed two presses).
+- The Widgets tab switches at once and shows a spinner while the list loads in
+  the background; switching back to Apps never waits.
+- The pinned panel's tools (screenshot, power, volume, brightness, system
+  info) fill rows across the panel's width, as many to a row as fit, with equal
+  gaps between them and to the edges; one tool sits in the middle. On a
+  one-column panel this is one per row, as in upstream.
+- The two grid settings ("Panel grid", "All Apps grid") use icons in the same
+  tile style.
 
 ## Widgets
 
 - Adding a widget with plus in the Widgets tab of All Apps: All Apps closes,
-  the pinned panel scrolls to the new widget and opens in edit mode with its
-  resize frame. Adding works like adding an app: the widget takes the first
-  free cell.
-- Settings → pinned apps has a Widgets tab next to "All" and "Pinned": the
-  switch adds a widget to the first free cell or removes an added one.
+  the pinned panel returns to its full grid and shows the new widget with its
+  resize frame. The widget takes the first free cell.
+- A widget opens its settings screen when it is added only if it requires
+  them. Widgets that mark their settings optional (Android 12+) are added at
+  once, as on the home screen; their settings are in the widget's hold menu.
+  Leaving the settings screen with Back adds nothing.
+- Settings → pinned apps has a Widgets tab next to "All" and "Pinned". A
+  widget can be added more than once, so each row has plus (add a copy) or
+  minus (remove this copy) instead of an on/off switch. The tab loads in the
+  background with a spinner.
 - No system widget picker window (it is broken on the owner's Nothing phone).
   Android's own "allow to create widgets" prompt can still appear once.
-
-## All Apps
-
-- The column choice for All Apps (2 or 3) is a slider in a dialog
-  (requested by the owner).
-- All Apps opens and closes with the original spring animations; the pinned
-  panel returns underneath it when it closes.
-- The All Apps "gap" (Interaction) and "max height" (Appearance) settings are
-  hidden: All Apps takes the pinned panel's place at full height, so they had
-  no effect.
 
 ## Keyboard fix
 
@@ -106,18 +120,19 @@ built on the previous one:
    fixes on the branch `fix/upstream-bugs` (for example the All Apps flicker).
    No separate keyboard PR. With "both sides", upstream turns the arrow,
    handles flings and sets margins by the saved side instead of the side the
-   panel opened from; that fix belongs here too.
+   panel opened from; that fix belongs here too. So does the All Apps Back fix
+   (closing on the first Back when the search field only had focus).
 2. **Grid only.** The pinned panel changes from fixed columns to a grid, plus
-   the grid settings with previews for the pinned panel and for All Apps.
-   All Apps opens in place of the pinned panel, because the wider grid and
-   All Apps no longer fit side by side. No dragging on the grid: a new icon
-   fills the first free cell, and removing an icon shifts the rest to close
-   the gap, so icons always sit together in order, as in upstream.
-3. **Our interface.** Hold-and-drag on both panels, edit mode, the pencil and
-   arrow buttons and their placement, the split / window / cancel / back drop
-   targets, and the All Apps changes.
+   the grid settings with previews for the pinned panel and for All Apps, and
+   the tools laid out across the panel's width. While All Apps is open the
+   panel shrinks to one column, as in upstream. No dragging on the grid: a new
+   icon fills the first free cell, and removing an icon shifts the rest to
+   close the gap, so icons always sit together in order, as in upstream.
+3. **Our interface.** Hold-and-drag on both panels, the hold menu for apps,
+   and the split / window / cancel / back drop targets.
 4. **Widgets.** Widget support and all of its interface together (adding,
-   moving, resizing, the widgets tab), built on PR 3. Widgets are listed in our
+   moving, the widget menu and resize frame, hiding widgets in the one-column
+   state, the widgets tabs), built on PR 3. Widgets are listed in our
    own tab; no system widget picker window is used.
 
 A bug that our own changes cause is fixed in the PR it belongs to. The test

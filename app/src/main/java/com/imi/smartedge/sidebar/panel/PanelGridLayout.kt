@@ -58,6 +58,13 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
     private var dragArmed = false
     private var gestureRows = 0
     private var folder = false
+
+    /** While All Apps is open the panel is one column of apps, as in upstream; widgets hide. */
+    private var collapsed = false
+
+    /** Folders and the collapsed column list their items in order instead of the saved grid. */
+    private val listMode
+        get() = folder || collapsed
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var outside = false
 
@@ -82,14 +89,16 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
         TOP,
         RIGHT,
         BOTTOM,
-        REMOVE,
     }
 
     val isDragging
         get() = dragArmed || moving
 
-    /** A widget held and released in place asks for edit mode with that widget selected. */
-    var onEditRequest: ((String) -> Unit)? = null
+    /** An app or widget held and released in place asks for its menu, as on the home screen. */
+    var onItemMenu: ((key: String, anchor: View) -> Unit)? = null
+
+    /** Editing (the resize frame) ended by a tap outside the selected widget. */
+    var onEditDone: (() -> Unit)? = null
 
     var editing = false
         set(value) {
@@ -101,7 +110,7 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
         }
 
     private val cols
-        get() = store.grid.columns
+        get() = if (collapsed) 1 else store.grid.columns
 
     private val cw
         get() = (width.toFloat() / cols).coerceAtLeast(1f)
@@ -131,9 +140,11 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
         invalidate()
     }
 
-    fun display(adapter: PanelAppsAdapter, inFolder: Boolean) {
+    fun display(adapter: PanelAppsAdapter, inFolder: Boolean, collapse: Boolean = false) {
         resetGesture()
         folder = inFolder
+        collapsed = collapse && !inFolder
+        if (collapsed && editing) editing = false
         val list = adapter.currentList
         val appIndices = list.withIndex().associate { "app:" + it.value.identifier to it.index }
         apps.clear()
@@ -149,8 +160,21 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
             available.add(GridItem("app:" + app.identifier, next))
             taken.add(next)
         }
+        if (collapsed) {
+            // Apps fill one column in the grid's reading order, with no gaps; widgets hide.
+            val placed = store.grid.place(available)
+            val order =
+                available
+                    .filter { it.widgetId == null }
+                    .sortedWith(compareBy<GridItem>({ placed[it.key]?.y ?: Int.MAX_VALUE }, { placed[it.key]?.x ?: 0 }))
+                    .mapIndexed { i, item -> GridItem(item.key, Cell(0, i)) }
+                    .toMutableList()
+            if (adapter.showAddButton) order.add(GridItem(ADD_KEY, Cell(0, order.size)))
+            available.clear()
+            available.addAll(order)
+        }
         positions =
-            if (folder) available.associate { it.key to it.home } else store.grid.place(available)
+            if (listMode) available.associate { it.key to it.home } else store.grid.place(available)
         items = available
         val previous = views.toMap()
         views.clear()
@@ -159,7 +183,13 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
             val cell = positions[item.key] ?: continue
             val id = item.widgetId
             val view =
-                if (id == null) {
+                if (item.key == ADD_KEY) {
+                    // The upstream edit tile at the end of the column turns on All Apps editing.
+                    adapter
+                        .onCreateViewHolder(this, adapter.getItemViewType(list.size))
+                        .also { adapter.onBindViewHolder(it, list.size) }
+                        .itemView
+                } else if (id == null) {
                     val index = appIndices[item.key] ?: continue
                     adapter
                         .onCreateViewHolder(this, adapter.getItemViewType(index))
@@ -197,7 +227,7 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
 
     /** Selects an item in edit mode, showing its resize frame. */
     fun select(key: String) {
-        if (!editing) return
+        if (!editing || collapsed) return
         selected = key
         doOnNextLayout { if (editing && positions.containsKey(key)) invalidate() }
         invalidate()
@@ -208,7 +238,7 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
     private fun usedRows(map: Map<String, Cell>) = map.values.maxOfOrNull { it.y + it.h } ?: 0
 
     private fun displayRows(): Int {
-        if (folder) return (items.size + cols - 1) / cols
+        if (listMode) return (items.size + cols - 1) / cols
         val content = usedRows(preview ?: positions)
         val spare = if (editing || isDragging) 1 else 0
         return maxOf(1, content + spare, if (isDragging) gestureRows else 0)
@@ -223,13 +253,16 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
                 v.setSpan(c, committed = false)
             } else {
                 // Eight columns can be narrower than the icon plus its normal padding.
+                // The edit tile has no app icon of its own size to fit.
                 val icon = v.findViewById<ImageView>(R.id.ivAppIcon)
-                val rich = prefs.uiTheme == PanelPreferences.THEME_RICH
-                val preferred = dp(if (rich) 44 else 40) * store.scale
-                val room = w / cols - dp(if (rich) 16 else 4)
-                val size = minOf(preferred, room).toInt().coerceAtLeast(1)
-                icon.layoutParams.width = size
-                icon.layoutParams.height = size
+                if (icon != null) {
+                    val rich = prefs.uiTheme == PanelPreferences.THEME_RICH
+                    val preferred = dp(if (rich) 44 else 40) * store.scale
+                    val room = w / cols - dp(if (rich) 16 else 4)
+                    val size = minOf(preferred, room).toInt().coerceAtLeast(1)
+                    icon.layoutParams.width = size
+                    icon.layoutParams.height = size
+                }
             }
             v.measure(
                 MeasureSpec.makeMeasureSpec(c.w * w / cols, MeasureSpec.EXACTLY),
@@ -282,7 +315,7 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
             childCancelled = false
             startX = ev.x
             startY = ev.y
-            pressed = keyAt(ev.x, ev.y)
+            pressed = keyAt(ev.x, ev.y)?.takeUnless { it == ADD_KEY }
             startCell = positions[pressed]
             if (pressed != null) postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
             if (pressed?.startsWith("widget:") == true) parent?.requestDisallowInterceptTouchEvent(true)
@@ -296,11 +329,12 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
                 cancel.recycle()
             }
             if (ev.actionMasked == MotionEvent.ACTION_UP && !moving && !outside && !movedPastSlop(ev)) {
-                // Picked up and put back in place: an app stays as it was; a widget opens edit
-                // mode with its resize frame, as on the home screen.
+                // Picked up and put back in place: the item's menu opens, as on the home screen.
+                // A real drag, even back to the same cell, just ends.
                 val key = pressed
+                val anchor = key?.let { views[it] }
                 resetGesture()
-                if (key?.startsWith("widget:") == true) onEditRequest?.invoke(key)
+                if (key != null && anchor != null) onItemMenu?.invoke(key, anchor)
                 return true
             }
             return onTouchEvent(ev)
@@ -319,7 +353,7 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
         super.onDetachedFromWindow()
     }
 
-    override fun onInterceptTouchEvent(ev: MotionEvent) = editing && !folder
+    override fun onInterceptTouchEvent(ev: MotionEvent) = editing && !listMode
 
     override fun onTouchEvent(ev: MotionEvent): Boolean {
         if (folder || (!editing && (!dragArmed || !childCancelled))) return super.onTouchEvent(ev)
@@ -331,16 +365,10 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
                 val active = selected
                 val resize = active?.let { handleAt(it, ev.x, ev.y) }
                 pressed = if (resize != null) active else keyAt(ev.x, ev.y)
+                // While the frame is shown, only the framed widget moves or resizes.
+                if (editing && pressed != active) pressed = null
                 startCell = positions[pressed]
-                val c = startCell
-                edge =
-                    when {
-                        resize != null -> resize
-                        c != null && ev.x - c.x * cw < minOf(dp(28), cw * 0.45f) &&
-                            ev.y - c.y * ch < minOf(dp(28), ch * 0.45f) ->
-                            Edge.REMOVE
-                        else -> Edge.MOVE
-                    }
+                edge = resize ?: Edge.MOVE
                 // Swiping scrolls the list. A selected item or resize handle moves immediately.
                 if (resize != null || (pressed != null && pressed == selected && edge == Edge.MOVE)) {
                     parent.requestDisallowInterceptTouchEvent(true)
@@ -416,9 +444,11 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
         if (key == null) {
             selected = null
             resetGesture()
+            // A tap outside the frame closes it, with no Done button.
+            if (editing && !movedPastSlop(ev)) onEditDone?.invoke()
             return
         }
-        if (moving || edge != Edge.REMOVE) move(ev.x, ev.y)
+        move(ev.x, ev.y)
         var refresh = false
         if (moving) {
             val c = preview?.get(key)
@@ -435,16 +465,14 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
             }
             if (editing) selected = key
             haptic()
-        } else if (editing) {
-            if (edge == Edge.REMOVE && !movedPastSlop(ev)) removeItem(key)
-            else selected = key
         }
         resetGesture()
         if (refresh) onRemoved?.invoke()
         invalidate()
     }
 
-    private fun removeItem(key: String) {
+    /** Removes an app or widget from the panel; a widget asks first, since it may lose its setup. */
+    fun removeItem(key: String) {
         val item = items.firstOrNull { it.key == key } ?: return
         val title =
             item.widgetId?.let { id ->
@@ -497,7 +525,8 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
     private fun move(x: Float, y: Float) {
         val key = pressed ?: return
         val c = startCell ?: return
-        if (edge == Edge.REMOVE) return
+        // The collapsed column only lists apps; they are moved on the full grid.
+        if (collapsed) return
         val dx = x - startX
         val dy = y - startY
         if (!moving && maxOf(abs(dx), abs(dy)) <= ViewConfiguration.get(context).scaledTouchSlop)
@@ -591,14 +620,17 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
         val y = c.y * ch.toFloat()
         val w = c.w * cw
         val h = c.h * ch.toFloat()
+        // Handles sit inside the widget so the panel edge never clips them.
+        val ix = minOf(dp(14), w / 4)
+        val iy = minOf(dp(14), h / 4)
         val result = mutableMapOf<Edge, Pair<Float, Float>>()
         if (b.min.w != b.max.w) {
-            result[Edge.LEFT] = x to y + h / 2
-            result[Edge.RIGHT] = x + w to y + h / 2
+            result[Edge.LEFT] = x + ix to y + h / 2
+            result[Edge.RIGHT] = x + w - ix to y + h / 2
         }
         if (b.min.h != b.max.h) {
-            result[Edge.TOP] = x + w / 2 to y
-            result[Edge.BOTTOM] = x + w / 2 to y + h
+            result[Edge.TOP] = x + w / 2 to y + iy
+            result[Edge.BOTTOM] = x + w / 2 to y + h - iy
         }
         return result
     }
@@ -607,12 +639,14 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
         positions[key]?.let { c ->
             handles(key, c)
                 .entries
-                .firstOrNull { (_, p) -> abs(p.first - x) <= dp(18) && abs(p.second - y) <= dp(18) }
+                .minByOrNull { (_, p) -> abs(p.first - x) + abs(p.second - y) }
+                ?.takeIf { (_, p) -> abs(p.first - x) <= dp(HANDLE_TOUCH_DP) && abs(p.second - y) <= dp(HANDLE_TOUCH_DP) }
                 ?.key
         }
 
     override fun dispatchDraw(canvas: Canvas) {
-        val showCells = (editing || isDragging) && !folder
+        updateGestureExclusion()
+        val showCells = (editing || isDragging) && !listMode
         if (showCells) {
             paint.color = 0x24FFFFFF
             paint.style = Paint.Style.STROKE
@@ -631,22 +665,6 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
         }
         super.dispatchDraw(canvas)
         if (!showCells) return
-        if (editing)
-            for ((key, c) in preview ?: positions) {
-                if (key !in views) continue
-                val x = c.x * cw + dp(10)
-                val y = c.y * ch + dp(10)
-                paint.style = Paint.Style.FILL
-                paint.color = 0xff3a3d45.toInt()
-                canvas.drawCircle(x, y, dp(9), paint)
-                paint.style = Paint.Style.STROKE
-                paint.strokeWidth = dp(1)
-                paint.color = 0x40FFFFFF
-                canvas.drawCircle(x, y, dp(9), paint)
-                paint.color = Color.WHITE
-                canvas.drawLine(x - dp(3), y - dp(3), x + dp(3), y + dp(3), paint)
-                canvas.drawLine(x + dp(3), y - dp(3), x - dp(3), y + dp(3), paint)
-            }
         val target = (if (moving) lastTarget else null) ?: (preview ?: positions)[selected] ?: return
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = dp(2)
@@ -667,10 +685,34 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
         )
         if (!moving && editing)
             selected?.let { key ->
-                paint.style = Paint.Style.FILL
+                val color = paint.color
                 handles(key, target).values.forEach { (x, y) ->
-                    canvas.drawCircle(x, y, dp(8), paint)
+                    // A soft ring shows the larger touch area around each handle.
+                    paint.style = Paint.Style.FILL
+                    paint.color = Color.argb(46, Color.red(color), Color.green(color), Color.blue(color))
+                    canvas.drawCircle(x, y, dp(20), paint)
+                    paint.color = color
+                    canvas.drawCircle(x, y, dp(9), paint)
                 }
             }
+    }
+
+    /** Keeps the system back gesture off the resize handles near the screen edge. */
+    private fun updateGestureExclusion() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        val key = selected
+        val c = key?.let { (preview ?: positions)[it] }
+        val rects =
+            if (!editing || key == null || c == null) emptyList()
+            else handles(key, c).values.map { (x, y) ->
+                val r = dp(HANDLE_TOUCH_DP)
+                android.graphics.Rect((x - r).toInt(), (y - r).toInt(), (x + r).toInt(), (y + r).toInt())
+            }
+        if (rects != systemGestureExclusionRects) systemGestureExclusionRects = rects
+    }
+
+    companion object {
+        private const val ADD_KEY = "add:edit"
+        private const val HANDLE_TOUCH_DP = 24
     }
 }

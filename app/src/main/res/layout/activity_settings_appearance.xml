@@ -718,8 +718,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         app:rowIcon="@drawable/ic_row_scroll_arrow"
-                        app:rowSummary="@string/appearance_bottom_buttons_desc"
-                        app:rowTitle="@string/appearance_bottom_buttons" />
+                        app:rowTitle="@string/appearance_show_bottom_arrow" />
 
                     <View style="@style/App_SettingsDivider" />
 
@@ -735,16 +734,12 @@
                         app:sliderValueTo="800.0"
                         app:valueSuffix="dp" />
 
-                    <!-- All Apps now takes the pinned panel's place at full height. -->
-                    <View
-                        style="@style/App_SettingsDivider"
-                        android:visibility="gone" />
+                    <View style="@style/App_SettingsDivider" />
 
                     <com.imi.smartedge.sidebar.panel.SettingsSliderRow
                         android:id="@+id/feature_picker_max_height"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:visibility="gone"
                         app:rowIcon="@drawable/ic_row_drawer_height"
                         app:rowTitle="@string/picker_max_height"
                         app:sliderStepSize="1.0"

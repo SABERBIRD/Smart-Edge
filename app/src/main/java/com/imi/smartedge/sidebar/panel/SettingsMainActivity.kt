@@ -280,10 +280,10 @@ class SettingsMainActivity : AppCompatActivity() {
             "feature_hide_bg"
         ))
         allSettings.add(SettingItem(
-            getString(R.string.appearance_bottom_buttons),
-            "All Apps arrow and edit pencil below the panel",
+            getString(R.string.appearance_show_bottom_arrow),
+            "Display indicator arrow below panel",
             catAppearance,
-            "arrow indicator bottom chevron toggle expand pencil edit buttons",
+            "arrow indicator bottom chevron toggle expand",
             AppearanceSettingsActivity::class.java,
             "feature_show_bottom_arrow"
         ))
@@ -422,6 +422,14 @@ class SettingsMainActivity : AppCompatActivity() {
             "panel max height size length vertical resize",
             AppearanceSettingsActivity::class.java,
             "feature_max_height"
+        ))
+        allSettings.add(SettingItem(
+            getString(R.string.picker_max_height),
+            "Maximum vertical height of All Apps drawer",
+            catAppearance,
+            "all apps drawer max height size length",
+            AppearanceSettingsActivity::class.java,
+            "feature_picker_max_height"
         ))
 
         // ----------------- Category 2: Gestures & Interaction -----------------

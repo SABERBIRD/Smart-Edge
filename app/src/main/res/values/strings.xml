@@ -543,6 +543,11 @@
     <string name="drag_zone_cancel_title">Cancel</string>
     <string name="picker_back_to_panel">Back to pinned apps</string>
     <string name="picker_chip_widgets">Widgets (%1$d)</string>
-    <string name="appearance_bottom_buttons">Buttons at the bottom of the panel</string>
-    <string name="appearance_bottom_buttons_desc">The All Apps arrow and the edit pencil, on both panels. Without them, hold an icon to move it; resizing widgets needs edit mode, so hold a widget and let go to show its frame.</string>
+    <string name="grid_menu_resize">Resize</string>
+    <string name="grid_menu_widget_settings">Widget settings</string>
+    <string name="grid_menu_remove">Remove</string>
+    <string name="grid_menu_remove_from_panel">Remove from panel</string>
+    <string name="grid_menu_app_info">App info</string>
+    <string name="grid_widget_settings_failed">Couldn\'t open the widget settings</string>
+    <string name="grid_widget_add">Add</string>
 </resources>

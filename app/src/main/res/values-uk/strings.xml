@@ -400,6 +400,11 @@
     <string name="drag_zone_cancel_title">Скасувати</string>
     <string name="picker_back_to_panel">Назад до закріплених</string>
     <string name="picker_chip_widgets">Віджети (%1$d)</string>
-    <string name="appearance_bottom_buttons">Кнопки внизу панелі</string>
-    <string name="appearance_bottom_buttons_desc">Стрілка «Усіх програм» і олівець редагування на обох панелях. Без них іконку можна перетягнути утриманням; щоб змінити розмір віджета, утримайте його й відпустіть: відкриється рамка.</string>
+    <string name="grid_menu_resize">Змінити розмір</string>
+    <string name="grid_menu_widget_settings">Налаштування віджета</string>
+    <string name="grid_menu_remove">Прибрати</string>
+    <string name="grid_menu_remove_from_panel">Прибрати з панелі</string>
+    <string name="grid_menu_app_info">Про програму</string>
+    <string name="grid_widget_settings_failed">Не вдалося відкрити налаштування віджета</string>
+    <string name="grid_widget_add">Додати</string>
 </resources>

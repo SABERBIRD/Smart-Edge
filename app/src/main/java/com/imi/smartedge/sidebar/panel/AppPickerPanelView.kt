@@ -50,20 +50,27 @@ class AppPickerPanelView @JvmOverloads constructor(
         const val VIEW_TYPE_APP = 0
         const val VIEW_TYPE_HEADER = 1
         const val VIEW_TYPE_DIVIDER = 2
-        /** Width that fits the pencil and the chevron side by side. */
-        private const val BOTTOM_ROW_MIN_WIDTH_DP = 100
     }
 
     private var widgetsVisible = false
-    private var widgetProviders = emptyList<android.appwidget.AppWidgetProviderInfo>()
+    /** One widget the apps offer, read off the main thread. */
+    private class WidgetEntry(
+        val info: android.appwidget.AppWidgetProviderInfo,
+        val label: String,
+        val app: String,
+        val image: android.graphics.drawable.Drawable?,
+        val size: String
+    )
+
+    /** Loaded once per opening of All Apps; null until the background load finishes. */
+    private var widgetEntries: List<WidgetEntry>? = null
+    private var widgetJob: Job? = null
     private val gridStore = PanelGridStore(context)
 
     var onClose: (() -> Unit)? = null
     var onAddWidget: ((android.appwidget.AppWidgetProviderInfo) -> Unit)? = null
     var onAppLaunched: (() -> Unit)? = null
     var onToggleApp: ((AppInfo, Boolean) -> Unit)? = null
-    /** The chevron in the bottom row: back to the pinned panel. */
-    var onBack: (() -> Unit)? = null
 
     private val pickerPanelCard: View
     private val rvPickerGrid: RecyclerView
@@ -72,11 +79,6 @@ class AppPickerPanelView @JvmOverloads constructor(
     private val btnSettings: ImageButton
     private val btnEdit: TextView
     private val tvHeader: TextView
-    private val bottomBar: LinearLayout
-    private val bottomSpacer: View
-    private val btnEditPen: ImageButton
-    private val btnBack: ImageButton
-    private var openedFromRight = true
     private val layoutSearchActionCard: View
     private val ivSearchActionIcon: ImageView
     private val tvSearchActionTitle: TextView
@@ -183,13 +185,7 @@ class AppPickerPanelView @JvmOverloads constructor(
         btnSettings = view.findViewById(R.id.btnPickerClose) 
         btnEdit = view.findViewById(R.id.btnPickerEdit)
         tvHeader = view.findViewById(R.id.tvPickerHeader)
-        bottomBar = view.findViewById(R.id.pickerBottomBar)
-        bottomSpacer = view.findViewById(R.id.pickerBottomSpacer)
-        btnEditPen = view.findViewById(R.id.btnPickerEditPen)
-        btnBack = view.findViewById(R.id.btnPickerBack)
-        btnEditPen.setOnClickListener { setEditMode(!isEditMode) }
-        btnBack.setOnClickListener { onBack?.invoke() }
-        updateBottomRow()
+        updateTypeToggleVisibility()
         layoutSearchActionCard = view.findViewById(R.id.layoutSearchActionCard)
         ivSearchActionIcon = view.findViewById(R.id.ivSearchActionIcon)
         tvSearchActionTitle = view.findViewById(R.id.tvSearchActionTitle)
@@ -416,15 +412,6 @@ class AppPickerPanelView @JvmOverloads constructor(
         findViewById<ImageView>(R.id.ivSearchIcon)?.imageTintList = android.content.res.ColorStateList.valueOf(subTextColor)
         btnSearchClear.imageTintList = android.content.res.ColorStateList.valueOf(subTextColor)
         btnSettings.imageTintList = android.content.res.ColorStateList.valueOf(subTextColor)
-        val controlBg = android.content.res.ColorStateList.valueOf(
-            if (isLightMode) Color.parseColor("#12000000") else Color.parseColor("#1FFFFFFF")
-        )
-        val controlTint = android.content.res.ColorStateList.valueOf(textColor)
-        listOf(btnEditPen, btnBack).forEach {
-            it.backgroundTintList = controlBg
-            it.imageTintList = controlTint
-        }
-        updateBottomRow()
 
         val searchBg = findViewById<View>(R.id.layoutSearchCapsule)
         val pillBgProducer = {
@@ -466,34 +453,15 @@ class AppPickerPanelView @JvmOverloads constructor(
         notificationAdapter.setIsLightMode(isLightMode)
     }
 
-    /** Places the bottom row for the side the panel opened on, as on the pinned panel. */
-    fun setSide(right: Boolean) {
-        openedFromRight = right
-        updateBottomRow()
-    }
-
-    private fun updateBottomRow() {
-        // One setting hides the bottom buttons on both panels.
-        bottomBar.visibility = if (panelPrefs.showBottomArrow) View.VISIBLE else View.GONE
-        bottomBar.layoutDirection = if (openedFromRight) View.LAYOUT_DIRECTION_LTR else View.LAYOUT_DIRECTION_RTL
-        btnBack.rotation = if (openedFromRight) 0f else 180f
-        val stacked = width in 1 until context.dpToPx(BOTTOM_ROW_MIN_WIDTH_DP)
-        bottomBar.orientation = if (stacked) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
-        bottomSpacer.visibility = if (stacked) View.GONE else View.VISIBLE
-        btnEditPen.setImageResource(if (isEditMode) R.drawable.ic_check else R.drawable.ic_edit_pen)
-        btnEditPen.contentDescription =
-            context.getString(if (isEditMode) R.string.picker_btn_done else R.string.picker_btn_edit)
-    }
-
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        super.onSizeChanged(w, h, oldw, oldh)
-        if (w != oldw) post { updateBottomRow() }
+    /** The Apps / Widgets tabs appear only while editing; plain All Apps stays as in upstream. */
+    private fun updateTypeToggleVisibility() {
+        findViewById<View>(R.id.layoutTypeToggle)?.visibility = if (isEditMode) View.VISIBLE else View.GONE
     }
 
     fun setEditMode(enabled: Boolean) {
         if (isEditMode == enabled) return
         isEditMode = enabled
-        updateBottomRow()
+        updateTypeToggleVisibility()
         showWidgetTab(false)
         tvHeader.text = if (isEditMode) context.getString(R.string.picker_manage_panel) else context.getString(R.string.picker_all_apps)
         btnEdit.text = if (isEditMode) context.getString(R.string.picker_btn_done) else context.getString(R.string.picker_btn_edit)
@@ -527,33 +495,70 @@ class AppPickerPanelView @JvmOverloads constructor(
         rvPickerGrid.visibility = if (widgetsVisible) View.GONE else View.VISIBLE
         findViewById<View>(R.id.widgetScroll).visibility = if (widgetsVisible) View.VISIBLE else View.GONE
         updateTypeToggleUI()
-        if (widgetsVisible) {
-            widgetProviders = android.appwidget.AppWidgetManager.getInstance(context).installedProviders
-                .sortedBy { it.loadLabel(context.packageManager) }
+        if (!widgetsVisible) {
+            filter(etSearch.text.toString())
+            return
+        }
+        // The tab switches at once; the list fills in when the background load is done.
+        findViewById<View>(R.id.widgetScroll).scrollTo(0, 0)
+        if (widgetEntries != null) {
             renderWidgets(etSearch.text.toString())
-            findViewById<View>(R.id.widgetScroll).scrollTo(0, 0)
-        } else filter(etSearch.text.toString())
+            return
+        }
+        showWidgetLoading()
+        if (widgetJob?.isActive == true) return
+        widgetJob = _scope.launch {
+            val loaded = withContext(Dispatchers.IO) { loadWidgetEntries() }
+            widgetEntries = loaded
+            if (widgetsVisible) renderWidgets(etSearch.text.toString())
+        }
+    }
+
+    private fun loadWidgetEntries(): List<WidgetEntry> {
+        val pm = context.packageManager
+        return android.appwidget.AppWidgetManager.getInstance(context).installedProviders.mapNotNull { info ->
+            runCatching {
+                val app = runCatching {
+                    pm.getApplicationLabel(pm.getApplicationInfo(info.provider.packageName, 0)).toString()
+                }.getOrDefault(info.provider.packageName)
+                val size = gridStore.bounds(info).default
+                WidgetEntry(
+                    info,
+                    info.loadLabel(pm),
+                    app,
+                    info.loadPreviewImage(context, 0) ?: info.loadIcon(context, 0),
+                    "${size.w}×${size.h}"
+                )
+            }.getOrNull()
+        }.sortedBy { it.label.lowercase() }
+    }
+
+    private fun showWidgetLoading() {
+        val list = findViewById<LinearLayout>(R.id.widgetList)
+        list.removeAllViews()
+        val pad = context.dpToPx(24)
+        list.addView(android.widget.ProgressBar(context).apply {
+            isIndeterminate = true
+            setPadding(pad, pad, pad, pad)
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        val scroll = findViewById<View>(R.id.widgetScroll)
+        if (!fixedHeight) {
+            scroll.layoutParams = scroll.layoutParams.apply { height = ViewGroup.LayoutParams.WRAP_CONTENT }
+        }
     }
 
     private fun renderWidgets(query: String) {
+        val entries = widgetEntries ?: return
         val list = findViewById<LinearLayout>(R.id.widgetList)
         list.removeAllViews()
-        val pm = context.packageManager
-        for (info in widgetProviders) {
-            val label = info.loadLabel(pm)
-            val app = runCatching {
-                pm.getApplicationLabel(pm.getApplicationInfo(info.provider.packageName, 0)).toString()
-            }.getOrDefault(info.provider.packageName)
-            if (!label.contains(query, true) && !app.contains(query, true)) continue
+        for (entry in entries) {
+            if (!entry.label.contains(query, true) && !entry.app.contains(query, true)) continue
             val row = LayoutInflater.from(context).inflate(R.layout.item_picker_app_rich, list, false)
-            row.findViewById<TextView>(R.id.tvPickerAppName).text = label
-            val size = gridStore.bounds(info).default
-            row.findViewById<TextView>(R.id.tvPickerPackageName).text = "$app · ${size.w}×${size.h}"
-            row.findViewById<ImageView>(R.id.ivPickerAppIcon).setImageDrawable(
-                info.loadPreviewImage(context, 0) ?: info.loadIcon(context, 0)
-            )
+            row.findViewById<TextView>(R.id.tvPickerAppName).text = entry.label
+            row.findViewById<TextView>(R.id.tvPickerPackageName).text = "${entry.app} · ${entry.size}"
+            row.findViewById<ImageView>(R.id.ivPickerAppIcon).setImageDrawable(entry.image)
             row.findViewById<View>(R.id.ivPickerCheck).visibility = View.VISIBLE
-            row.setOnClickListener { onAddWidget?.invoke(info) }
+            row.setOnClickListener { onAddWidget?.invoke(entry.info) }
             list.addView(row)
         }
         val scroll = findViewById<View>(R.id.widgetScroll)
@@ -604,8 +609,6 @@ class AppPickerPanelView @JvmOverloads constructor(
                 recommendedApps.forEach { list.add(PickerItem.App(it, isRecommended = true)) }
                 list.add(PickerItem.Divider("rec_div"))
             }
-            // "All apps" is a subheader like "Recommended", in place of the removed header row.
-            list.add(PickerItem.Header(title = context.getString(R.string.picker_all_apps)))
             allApps.forEach { list.add(PickerItem.App(it, isRecommended = false)) }
         } else {
             val matches = allApps.mapNotNull { app ->
@@ -995,6 +998,8 @@ class AppPickerPanelView @JvmOverloads constructor(
     }
 
     fun invalidateAppList() {
+        widgetJob?.cancel()
+        widgetEntries = null
         allApps = listOf()
         recommendedApps = listOf()
     }

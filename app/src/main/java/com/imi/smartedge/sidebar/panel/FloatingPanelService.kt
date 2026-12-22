@@ -358,6 +358,7 @@ class FloatingPanelService : Service() {
                     if (!isPanelOpen) {
                         isPickerOpen = false
                         pickerPanelView?.visibility = View.GONE
+                        sidePanelView?.setPickerOpen(false)
                         sidePanelView?.animatePickerToggle(false)
                     } else if (isPickerOpen) {
                         pickerPanelView?.loadApps() 
@@ -803,6 +804,18 @@ class FloatingPanelService : Service() {
                 }
             }
             onAddClick = { isEdit -> togglePicker(isEdit) }
+            onAppInfo = { pkg ->
+                closePanel()
+                try {
+                    startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                        .setData(android.net.Uri.fromParts("package", pkg, null))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                } catch (e: Exception) { Log.w(TAG, "Cannot open app info", e) }
+            }
+            onWidgetSettings = { id ->
+                closePanel(immediate = true)
+                WidgetBindActivity.reconfigure(this@FloatingPanelService, id)
+            }
             onScreenshot = { 
                 closePanel()
                 Handler(Looper.getMainLooper()).postDelayed({
@@ -835,7 +848,6 @@ class FloatingPanelService : Service() {
         val themedContext = android.view.ContextThemeWrapper(this, R.style.Theme_SidePanel_M3)
         pickerPanelView = AppPickerPanelView(themedContext).apply {
             onClose = { closePicker() }
-            onBack = { closePicker() }
             onAppLaunched = { closePanel() }
             onAddWidget = { info ->
                 val fromRight = isPanelOpenedFromRight
@@ -848,11 +860,12 @@ class FloatingPanelService : Service() {
                                 openPicker(enableEditMode = true)
                                 pickerPanelView?.showWidgetTab(true)
                             } else {
-                                // The new widget shows on the pinned panel, selected in edit mode.
-                                closePicker()
-                                sidePanelView?.refreshGrid()
-                                sidePanelView?.editWith("widget:$resultCode")
-                                sidePanelView?.revealWidget(resultCode)
+                                // The new widget shows on the full panel with its resize frame.
+                                closePicker(animate = isPickerOpen) {
+                                    sidePanelView?.refreshGrid()
+                                    sidePanelView?.editWith("widget:$resultCode")
+                                    sidePanelView?.revealWidget(resultCode)
+                                }
                             }
                         }
                     }
@@ -864,7 +877,7 @@ class FloatingPanelService : Service() {
             onToggleApp = { app, isSelected ->
                 if (isSelected) {
                     panelPrefs.addApp(app.identifier)
-                    // All Apps stays open for more picks; the panel shows the app once it closes.
+                    // All Apps stays open for more picks; the app shows in the panel's column at once.
                     lastAddedApp = app.identifier
                     refreshApps()
                 } else {
@@ -879,7 +892,6 @@ class FloatingPanelService : Service() {
     private val sideRect = android.graphics.Rect()
     private val dragOrigin = IntArray(2)
     private var lastAddedApp: String? = null
-    private var returnToGridEditing = false
     private val pickerRect = android.graphics.Rect()
 
     private fun initRootLayout() {
@@ -1235,17 +1247,15 @@ class FloatingPanelService : Service() {
     private fun openPicker(enableEditMode: Boolean = false) {
         if (isPickerOpen) return
         isPickerOpen = true
-        // Coming back from All Apps returns to edit mode if it was on.
-        returnToGridEditing = sidePanelView?.isGridEditing == true
-        sidePanelView?.setGridEditing(false)
-        sidePanelView?.visibility = View.INVISIBLE
+        // As in upstream: the pinned panel stays, shrunk to one column with the edit tile last.
+        sidePanelView?.setPickerOpen(true)
+        sidePanelView?.animatePickerToggle(true)
         pickerPanelView?.let { picker ->
             picker.setEditMode(enableEditMode)
             picker.resetSearch()
             picker.loadApps()
             picker.setOnClickListener { }
             val isRight = isPanelOpenedFromRight
-            picker.setSide(isRight)
             positionPicker(picker, isRight)
             picker.alpha = 0f
             picker.visibility = View.VISIBLE
@@ -1261,44 +1271,63 @@ class FloatingPanelService : Service() {
         }
     }
 
+    /** Upstream placement: All Apps beside the one-column panel, using the gap and max height settings. */
     private fun positionPicker(picker: AppPickerPanelView, right: Boolean) {
-        val panel = sidePanelView ?: return
-        val screen = resources.displayMetrics
-        val width = rootLayout?.width?.takeIf { it > 0 } ?: screen.widthPixels
-        val height = rootLayout?.height?.takeIf { it > 0 } ?: screen.heightPixels
-        val inset = dpToPx(8)
-        val side = dpToPx(12)
-        fun systemBar(name: String) = resources.getIdentifier(name, "dimen", "android")
-            .takeIf { it != 0 }?.let { resources.getDimensionPixelSize(it) } ?: 0
-        val top = systemBar("status_bar_height") + inset
-        val bottom = systemBar("navigation_bar_height") + inset
-        val available = (height - top - bottom).coerceAtLeast(1)
-        val edge = if (right) Gravity.END else Gravity.START
-        val desiredWidth = dpToPx(if (panelPrefs.pickerColumns == 3) 256 else 220)
-        val params = android.widget.FrameLayout.LayoutParams(
-            maxOf(desiredWidth, panel.panelPixelWidth).coerceAtMost(width - 2 * side), available)
-        params.gravity = Gravity.BOTTOM or edge
-        params.bottomMargin = bottom
-        if (right) params.marginEnd = side else params.marginStart = side
-        picker.layoutParams = params
-        picker.setFixedHeight(available)
+        val displayMetrics = resources.displayMetrics
+        val density = displayMetrics.density
+        val screenWidthDp = displayMetrics.widthPixels / density
+        val panelWidthDp = (sidePanelView?.columnPixelWidth ?: dpToPx(72)) / density
+        val baseSideOccupiedDp = panelWidthDp + 12f
+        val safeMarginDp = 8f
+        val desiredWidthDp = if (panelPrefs.pickerColumns == 3) 256f else 220f
+        val totalAvailableSpaceDp = (screenWidthDp - baseSideOccupiedDp - safeMarginDp).coerceAtLeast(180f)
+        val requestedGapDp = panelPrefs.pickerGap.coerceIn(0, 36)
+        val maxPossibleGapDp = (totalAvailableSpaceDp - desiredWidthDp).coerceAtLeast(0f)
+        val effectiveGapDp = requestedGapDp.toFloat().coerceAtMost(maxPossibleGapDp)
+        val sideOccupiedDp = baseSideOccupiedDp + effectiveGapDp
+        val maxAvailableWidthDp = (screenWidthDp - sideOccupiedDp - safeMarginDp).coerceAtLeast(180f)
+        val pickerWidthDp = desiredWidthDp.coerceAtMost(maxAvailableWidthDp).toInt()
+        val lp = android.widget.FrameLayout.LayoutParams(
+            dpToPx(pickerWidthDp),
+            android.widget.FrameLayout.LayoutParams.WRAP_CONTENT
+        )
+        lp.gravity = Gravity.CENTER_VERTICAL or (if (right) Gravity.END else Gravity.START)
+        val gapPx = (sideOccupiedDp * density).toInt()
+        if (right) lp.marginEnd = gapPx else lp.marginStart = gapPx
+        picker.layoutParams = lp
+        picker.setFixedHeight(null)
         picker.updateColumns()
+        val maxAllowedHeightDp = Math.max(300f, panelPrefs.pickerMaxHeight.toFloat())
+        // Leave room for the header (about 80 dp), as upstream does.
+        picker.setMaxRecyclerViewHeight((maxAllowedHeightDp * density).toInt() - dpToPx(80))
     }
 
-    private fun closePicker(animate: Boolean = true) {
-        if (!isPickerOpen) return
+    /**
+     * Closes All Apps. The panel gets its full grid back once All Apps has slid away, as in
+     * upstream; [then] runs after that, for example to select a widget that was just added.
+     */
+    private fun closePicker(animate: Boolean = true, then: (() -> Unit)? = null) {
+        if (!isPickerOpen) {
+            then?.invoke()
+            return
+        }
         isPickerOpen = false
         rootLayout?.let { root ->
             root.requestFocus()
             getSystemService(android.view.inputmethod.InputMethodManager::class.java)
                 ?.hideSoftInputFromWindow(root.windowToken, 0)
         }
-        // The pinned panel returns underneath while All Apps animates out above it.
-        if (isPanelOpen) sidePanelView?.visibility = View.VISIBLE
-        if (isPanelOpen && returnToGridEditing) sidePanelView?.setGridEditing(true)
-        returnToGridEditing = false
-        lastAddedApp?.let { id -> sidePanelView?.post { sidePanelView?.scrollToApp(id) } }
+        sidePanelView?.animatePickerToggle(false)
+        val added = lastAddedApp
         lastAddedApp = null
+        val expand = {
+            if (!isPickerOpen) {
+                sidePanelView?.setPickerOpen(false)
+                added?.let { id -> sidePanelView?.post { sidePanelView?.scrollToApp(id) } }
+                then?.invoke()
+            }
+        }
+        if (animate) handler.postDelayed(expand, 250L) else expand()
         pickerPanelView?.let { picker ->
             picker.setEditMode(false)
             picker.invalidateAppList()

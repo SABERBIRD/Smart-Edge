@@ -44,6 +44,7 @@ class AppPickerActivity : AppCompatActivity() {
     private var allApps: List<AppInfo> = emptyList()
     private var showPinnedOnly: Boolean = false
     private var showWidgets: Boolean = false
+    private var appsLoaded = false
     private val widgetAdapter by lazy { WidgetAdapter() }
     private val widgetHost by lazy { android.appwidget.AppWidgetHost(applicationContext, PANEL_HOST_ID) }
     private val widgetManager by lazy { android.appwidget.AppWidgetManager.getInstance(this) }
@@ -114,6 +115,8 @@ class AppPickerActivity : AppCompatActivity() {
             showPinnedOnly = checkedIds.firstOrNull() == R.id.chipFilterPinned
             showWidgets = checkedIds.firstOrNull() == R.id.chipFilterWidgets
             binding.rvAllApps.adapter = if (showWidgets) widgetAdapter else pickerAdapter
+            // Switching tabs never waits: each tab shows its own loading state.
+            if (!showWidgets) binding.progressLoading.visibility = if (appsLoaded) View.GONE else View.VISIBLE
             applyFilters()
         }
     }
@@ -142,7 +145,8 @@ class AppPickerActivity : AppCompatActivity() {
                 compareByDescending<AppInfo> { panelPrefs.isInPanel(it.identifier) }
                     .thenBy { it.appName.lowercase() }
             )
-            binding.progressLoading.visibility = View.GONE
+            appsLoaded = true
+            if (!showWidgets || widgetCatalog != null) binding.progressLoading.visibility = View.GONE
             updateCounts()
             applyFilters()
         }
@@ -187,31 +191,71 @@ class AppPickerActivity : AppCompatActivity() {
         val info: android.appwidget.AppWidgetProviderInfo,
         val label: String,
         val app: String,
+        val image: android.graphics.drawable.Drawable?,
         val widgetId: Int?
     )
 
+    /** Every widget the apps offer, read off the main thread once; null until loaded. */
+    private var widgetCatalog: List<WidgetRow>? = null
+    private var widgetLoad: kotlinx.coroutines.Job? = null
+
+    private fun loadWidgetCatalog(): List<WidgetRow> {
+        val pm = packageManager
+        return widgetManager.installedProviders.mapNotNull { info ->
+            runCatching {
+                val app = runCatching {
+                    pm.getApplicationLabel(pm.getApplicationInfo(info.provider.packageName, 0)).toString()
+                }.getOrDefault(info.provider.packageName)
+                WidgetRow(
+                    info,
+                    info.loadLabel(pm),
+                    app,
+                    info.loadPreviewImage(this, 0) ?: info.loadIcon(this, 0),
+                    null
+                )
+            }.getOrNull()
+        }.sortedBy { it.label.lowercase() }
+    }
+
     /** Widgets on the panel first, then every widget the apps offer, like the pinned apps list. */
     private fun applyWidgetFilter() {
+        val catalog = widgetCatalog
+        if (catalog == null) {
+            // The tab shows at once with a spinner; the list fills in when loaded.
+            widgetAdapter.submit(emptyList())
+            binding.layoutEmpty.visibility = View.GONE
+            binding.progressLoading.visibility = View.VISIBLE
+            if (widgetLoad?.isActive != true) {
+                widgetLoad = lifecycleScope.launch {
+                    widgetCatalog = withContext(Dispatchers.IO) { loadWidgetCatalog() }
+                    if (showWidgets) {
+                        binding.progressLoading.visibility = View.GONE
+                        applyWidgetFilter()
+                    }
+                }
+            }
+            return
+        }
         val trimmed = currentQuery.trim()
-        val pm = packageManager
-        fun appLabel(pkg: String) = runCatching {
-            pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
-        }.getOrDefault(pkg)
+        val byProvider = catalog.associateBy { it.info.provider }
         val added = gridStore.items().mapNotNull { item ->
             val id = item.widgetId ?: return@mapNotNull null
             val info = widgetManager.getAppWidgetInfo(id) ?: return@mapNotNull null
-            WidgetRow(info, info.loadLabel(pm), appLabel(info.provider.packageName), id)
+            val base = byProvider[info.provider]
+            WidgetRow(
+                info,
+                base?.label ?: info.provider.className,
+                base?.app ?: info.provider.packageName,
+                base?.image,
+                id
+            )
         }
-        val offered = widgetManager.installedProviders
-            .map { WidgetRow(it, it.loadLabel(pm), appLabel(it.provider.packageName), null) }
-            .sortedBy { it.label.lowercase() }
-        val rows = (added + offered).filter {
+        val rows = (added + catalog).filter {
             trimmed.isEmpty() || it.label.contains(trimmed, true) || it.app.contains(trimmed, true)
         }
         widgetAdapter.submit(rows)
-        val isEmpty = rows.isEmpty() && binding.progressLoading.visibility != View.VISIBLE
-        binding.layoutEmpty.visibility = if (isEmpty) View.VISIBLE else View.GONE
-        if (isEmpty) binding.tvEmptyTitle.setText(R.string.picker_empty_title)
+        binding.layoutEmpty.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
+        if (rows.isEmpty()) binding.tvEmptyTitle.setText(R.string.picker_empty_title)
     }
 
     /** Adds a widget to the first free cell of the panel. No system widget picker is shown. */
@@ -246,6 +290,7 @@ class AppPickerActivity : AppCompatActivity() {
             val tvName: TextView = itemView.findViewById(R.id.tvPickerName)
             val tvPkg: TextView = itemView.findViewById(R.id.tvPickerPkg)
             val switchInPanel: MaterialSwitch = itemView.findViewById(R.id.switchInPanel)
+            val btnAction: ImageView = itemView.findViewById(R.id.btnRowAction)
         }
 
         @android.annotation.SuppressLint("NotifyDataSetChanged")
@@ -265,24 +310,22 @@ class AppPickerActivity : AppCompatActivity() {
             holder.tvName.text = row.label
             holder.tvPkg.text = "${row.app} · ${size.w}×${size.h}"
             Glide.with(this@AppPickerActivity).clear(holder.ivIcon)
-            holder.ivIcon.setImageDrawable(
-                row.info.loadPreviewImage(this@AppPickerActivity, 0)
-                    ?: row.info.loadIcon(this@AppPickerActivity, 0)
-            )
-            val added = row.widgetId != null
-            pickerAdapter.styleCard(holder.card, added)
+            holder.ivIcon.setImageDrawable(row.image)
+            // A widget can be added more than once, so rows show plus (add a copy) or minus
+            // (remove this copy) instead of an on/off switch.
+            val id = row.widgetId
+            pickerAdapter.styleCard(holder.card, id != null)
             holder.switchInPanel.setOnCheckedChangeListener(null)
-            holder.switchInPanel.isChecked = added
-            holder.switchInPanel.setOnCheckedChangeListener { _, checked ->
-                val id = row.widgetId
-                if (!checked && id != null) removeWidget(id)
-                else if (checked && id == null) {
-                    // The provider row stays available for another copy; the new widget gets its own row.
-                    holder.switchInPanel.isChecked = false
-                    addWidget(row.info)
-                }
+            holder.switchInPanel.visibility = View.GONE
+            holder.btnAction.visibility = View.VISIBLE
+            holder.btnAction.setImageResource(if (id != null) R.drawable.ic_minus else R.drawable.ic_plus)
+            holder.btnAction.contentDescription =
+                getString(if (id != null) R.string.grid_menu_remove else R.string.grid_widget_add)
+            val action = View.OnClickListener {
+                if (id != null) removeWidget(id) else addWidget(row.info)
             }
-            holder.card.setOnClickListener { holder.switchInPanel.toggle() }
+            holder.btnAction.setOnClickListener(action)
+            holder.card.setOnClickListener(action)
         }
     }
 
@@ -348,6 +391,7 @@ class AppPickerActivity : AppCompatActivity() {
             val isPinned = panelPrefs.isInPanel(app.identifier)
             applyCardStyle(holder.card, isPinned)
 
+            holder.switchInPanel.visibility = View.VISIBLE
             holder.switchInPanel.setOnCheckedChangeListener(null)
             holder.switchInPanel.isChecked = isPinned
             holder.switchInPanel.setOnCheckedChangeListener { _, checked ->

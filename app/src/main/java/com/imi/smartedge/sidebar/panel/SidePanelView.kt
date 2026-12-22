@@ -47,7 +47,34 @@ class SidePanelView @JvmOverloads constructor(
     var splitHost: PanelGridLayout.SplitDragHost?
         get() = binding.panelGrid.splitHost
         set(value) { binding.panelGrid.splitHost = value }
-    fun refreshGrid() = binding.panelGrid.display(adapter, navigationStack.isNotEmpty())
+    /** True while All Apps is open: the panel is one column of apps with the edit tile at the end. */
+    var pickerOpen = false
+        private set
+
+    fun refreshGrid() = binding.panelGrid.display(adapter, navigationStack.isNotEmpty(), pickerOpen)
+
+    /** Width of the panel as one column, used to place All Apps beside it. */
+    val columnPixelWidth get() = store.cellWidth + context.dpToPx(16)
+
+    /**
+     * Upstream behaviour: while All Apps is open the panel shrinks to one column, hides widgets,
+     * shows the edit tile at the end and scrolls to it; it returns to the full grid afterwards.
+     */
+    fun setPickerOpen(open: Boolean) {
+        if (pickerOpen == open) return
+        pickerOpen = open
+        if (open) setGridEditing(false)
+        adapter.setShowAddButton(open)
+        (parent as? android.view.ViewGroup)?.let {
+            android.transition.TransitionManager.beginDelayedTransition(
+                it,
+                android.transition.ChangeBounds().setDuration(220)
+            )
+        }
+        refreshGrid()
+        updateSideLayout()
+        if (open) binding.rvPanelApps.post { scrollToBottom() }
+    }
 
     /** The visible panel on screen, used to tell when a dragged icon leaves it. */
     fun panelBounds(): android.graphics.Rect {
@@ -64,12 +91,9 @@ class SidePanelView @JvmOverloads constructor(
     val isGridEditing get() = binding.panelGrid.editing
 
     fun setGridEditing(enabled: Boolean) {
-        val editing = enabled && navigationStack.isEmpty()
+        val editing = enabled && navigationStack.isEmpty() && !pickerOpen
         if (binding.panelGrid.editing == editing) return
         binding.panelGrid.editing = editing
-        binding.btnEditPanel.setImageResource(if (editing) R.drawable.ic_check else R.drawable.ic_edit_pen)
-        binding.btnEditPanel.contentDescription =
-            context.getString(if (editing) R.string.picker_btn_done else R.string.picker_btn_edit)
         if (!editing && panelPrefs.rememberScroll) {
             val previous = panelPrefs.lastSidebarScroll
             binding.rvPanelApps.post {
@@ -173,7 +197,8 @@ class SidePanelView @JvmOverloads constructor(
         }
 
         binding.panelGrid.onRemoved = { refreshGrid(); onAppsChanged?.invoke() }
-        binding.panelGrid.onEditRequest = { key -> editWith(key) }
+        binding.panelGrid.onItemMenu = { key, anchor -> showItemMenu(key, anchor) }
+        binding.panelGrid.onEditDone = { setGridEditing(false) }
         binding.panelGrid.scroller = binding.rvPanelApps
         binding.rvPanelApps.setOnScrollChangeListener { _, _, y, _, _ ->
             if (panelPrefs.rememberScroll && !binding.panelGrid.editing) panelPrefs.lastSidebarScroll = y
@@ -185,16 +210,7 @@ class SidePanelView @JvmOverloads constructor(
                 it.performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK)
             }
             SpringAnimator.scalePulse(it)
-            // While editing, All Apps opens with its plus and check marks.
-            onAddClick?.invoke(binding.panelGrid.editing)
-        }
-
-        binding.btnEditPanel.setOnClickListener {
-            if (panelPrefs.hapticEnabled) {
-                it.performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK)
-            }
-            SpringAnimator.scalePulse(it)
-            setGridEditing(!binding.panelGrid.editing)
+            onAddClick?.invoke(false)
         }
 
         binding.btnScreenshot.setOnClickListener {
@@ -390,17 +406,11 @@ class SidePanelView @JvmOverloads constructor(
         val scale = getFinalScaleFactor()
         val lp = binding.panelCard.layoutParams
         
-        lp.width = (store.cellWidth * store.grid.columns + context.dpToPx(16))
+        val columns = if (pickerOpen) 1 else store.grid.columns
+        lp.width = (store.cellWidth * columns + context.dpToPx(16))
             .coerceAtMost(resources.displayMetrics.widthPixels - context.dpToPx(24))
         binding.panelCard.layoutParams = lp
 
-        // The chevron sits on the panel's screen-edge side, the pencil in the other corner.
-        // When both don't fit side by side, the pencil stacks above the chevron.
-        val stacked = lp.width < context.dpToPx(BOTTOM_ROW_MIN_WIDTH_DP)
-        binding.bottomBar.orientation =
-            if (stacked) android.widget.LinearLayout.VERTICAL else android.widget.LinearLayout.HORIZONTAL
-        binding.bottomSpacer.visibility = if (stacked) View.GONE else View.VISIBLE
-        binding.bottomBar.layoutDirection = if (isRight) View.LAYOUT_DIRECTION_LTR else View.LAYOUT_DIRECTION_RTL
         updateBottomButtons()
 
         // Calculate maximum allowed height for the RecyclerView to ensure the panel fits on screen
@@ -411,19 +421,20 @@ class SidePanelView @JvmOverloads constructor(
         // Subtract estimated height of other UI elements (paddings, tools, close button)
         // Top Padding (12) + Bottom Padding (8) + Tools Margin (4) + Close Btn (48) = 72dp
         var nonAppHeightDp = 72f
-        if (stacked && binding.btnClose.visibility == View.VISIBLE &&
-            binding.btnEditPanel.visibility == View.VISIBLE
-        ) nonAppHeightDp += 48f
         
         val isGameMode = false // panelPrefs.getGameApps().contains(panelPrefs.currentForegroundPackage)
         val showSysInfoEffective = panelPrefs.showSysInfo || isGameMode
         
         if (panelPrefs.showTools && navigationStack.isEmpty()) {
-            nonAppHeightDp += 64f // Divider + Screenshot + Labels
-            if (panelPrefs.showPowerMenu) nonAppHeightDp += 58f
+            // Tools fill rows across the panel, so count rows rather than buttons.
+            var tools = 0
+            if (panelPrefs.showScreenshotTool) tools += 1
+            if (panelPrefs.showPowerMenu) tools += 1
+            if (panelPrefs.showVolumeKeys) tools += 2
+            if (panelPrefs.showBrightnessKeys) tools += 2
+            val perRow = ((lp.width / resources.displayMetrics.density - 24f) / 48f).toInt().coerceAtLeast(1)
+            nonAppHeightDp += 14f + ((tools + perRow - 1) / perRow) * 58f
             if (showSysInfoEffective) nonAppHeightDp += 28f
-            if (panelPrefs.showVolumeKeys) nonAppHeightDp += 114f // Two buttons + labels
-            if (panelPrefs.showBrightnessKeys) nonAppHeightDp += 114f
         }
         
         // Maximum allowed height for RV to keep panel within screen (with 24dp safety margin)
@@ -481,12 +492,49 @@ class SidePanelView @JvmOverloads constructor(
         springRotation.animateToFinalPosition(targetRotation)
     }
 
-    /** One setting hides both bottom buttons; inside a folder only Back is shown. */
+    /** As in upstream: the chevron follows its setting; inside a folder only Back is shown. */
     private fun updateBottomButtons() {
         val inFolder = navigationStack.isNotEmpty()
-        val visible = !inFolder && panelPrefs.showBottomArrow
-        binding.btnClose.visibility = if (visible) View.VISIBLE else View.GONE
-        binding.btnEditPanel.visibility = if (visible) View.VISIBLE else View.GONE
+        binding.btnClose.visibility = if (!inFolder && panelPrefs.showBottomArrow) View.VISIBLE else View.GONE
+    }
+
+    var onAppInfo: ((String) -> Unit)? = null
+    var onWidgetSettings: ((Int) -> Unit)? = null
+
+    /**
+     * The menu for an app or widget held and released in place, as on the home screen. Choosing
+     * an action or touching outside closes it; nothing needs confirming afterwards.
+     */
+    private fun showItemMenu(key: String, anchor: View) {
+        val themed = android.view.ContextThemeWrapper(context, R.style.Theme_SidePanel_M3)
+        val menu = android.widget.PopupMenu(themed, anchor)
+        val widgetId = key.removePrefix("widget:").toIntOrNull()
+        if (widgetId != null) {
+            val info = android.appwidget.AppWidgetManager.getInstance(context).getAppWidgetInfo(widgetId)
+            if (!pickerOpen) menu.menu.add(0, MENU_RESIZE, 0, R.string.grid_menu_resize)
+            if (info?.configure != null) menu.menu.add(0, MENU_SETTINGS, 1, R.string.grid_menu_widget_settings)
+            menu.menu.add(0, MENU_REMOVE, 2, R.string.grid_menu_remove)
+        } else {
+            val app = adapter.currentList.firstOrNull { "app:" + it.identifier == key }
+            if (app?.type == AppInfo.Type.APP) menu.menu.add(0, MENU_APP_INFO, 0, R.string.grid_menu_app_info)
+            menu.menu.add(0, MENU_REMOVE, 1, R.string.grid_menu_remove_from_panel)
+        }
+        menu.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                MENU_RESIZE -> editWith(key)
+                MENU_SETTINGS -> widgetId?.let { onWidgetSettings?.invoke(it) }
+                MENU_APP_INFO ->
+                    adapter.currentList.firstOrNull { "app:" + it.identifier == key }
+                        ?.let { onAppInfo?.invoke(it.packageName) }
+                MENU_REMOVE -> binding.panelGrid.removeItem(key)
+            }
+            true
+        }
+        try {
+            menu.show()
+        } catch (e: RuntimeException) {
+            android.util.Log.w("SidePanelView", "Cannot show the item menu", e)
+        }
     }
 
     fun navigateBack() {
@@ -541,29 +589,27 @@ class SidePanelView @JvmOverloads constructor(
         binding.layoutPowerTools.visibility = if (showPower) View.VISIBLE else View.GONE
         
         val showVolume = panelPrefs.showVolumeKeys
-        binding.layoutVolumeTools.visibility = if (showVolume) View.VISIBLE else View.GONE
-        
+        binding.cellVolumeUp.visibility = if (showVolume) View.VISIBLE else View.GONE
+        binding.cellVolumeDown.visibility = if (showVolume) View.VISIBLE else View.GONE
+
         val showBrightness = panelPrefs.showBrightnessKeys
-        binding.layoutBrightnessTools.visibility = if (showBrightness) View.VISIBLE else View.GONE
-        
+        binding.cellBrightnessUp.visibility = if (showBrightness) View.VISIBLE else View.GONE
+        binding.cellBrightnessDown.visibility = if (showBrightness) View.VISIBLE else View.GONE
+
         val showNames = panelPrefs.showAppNames
         val showScreenshot = panelPrefs.showScreenshotTool
-        binding.btnScreenshot.visibility = if (showScreenshot) View.VISIBLE else View.GONE
-        // Hide screenshot label if button is hidden or app names are hidden
-        val screenshotLabel = binding.toolsContainer.getChildAt(binding.toolsContainer.indexOfChild(binding.btnScreenshot) + 1)
-        screenshotLabel?.visibility = if (showScreenshot && showNames) View.VISIBLE else View.GONE
+        binding.cellScreenshot.visibility = if (showScreenshot) View.VISIBLE else View.GONE
 
-        for (i in 0 until binding.layoutPowerTools.childCount) {
-            val child = binding.layoutPowerTools.getChildAt(i)
-            if (child is TextView) child.visibility = if (showNames) View.VISIBLE else View.GONE
-        }
-        for (i in 0 until binding.layoutVolumeTools.childCount) {
-            val child = binding.layoutVolumeTools.getChildAt(i)
-            if (child is TextView) child.visibility = if (showNames) View.VISIBLE else View.GONE
-        }
-        for (i in 0 until binding.layoutBrightnessTools.childCount) {
-            val child = binding.layoutBrightnessTools.getChildAt(i)
-            if (child is TextView) child.visibility = if (showNames) View.VISIBLE else View.GONE
+        // Each tool is a button with its label under it; labels follow "show app names".
+        val cells = listOf(
+            binding.layoutPowerTools, binding.cellVolumeUp, binding.cellVolumeDown,
+            binding.cellBrightnessUp, binding.cellBrightnessDown, binding.cellScreenshot
+        )
+        for (cell in cells) {
+            for (i in 0 until cell.childCount) {
+                val child = cell.getChildAt(i)
+                if (child is TextView) child.visibility = if (showNames) View.VISIBLE else View.GONE
+            }
         }
 
         if (panelPrefs.hideBackground) {
@@ -576,7 +622,6 @@ class SidePanelView @JvmOverloads constructor(
             val controlTint = if (style.hasCustomAccent) ColorStateList.valueOf(style.customAccent) else ColorStateList.valueOf(onSurfaceColor)
             val iconColorList = ColorStateList.valueOf(onSurfaceColor)
             binding.btnClose.imageTintList = controlTint
-            binding.btnEditPanel.imageTintList = controlTint
             binding.btnScreenshot.imageTintList = iconColorList
             binding.btnVolumeUp.imageTintList = iconColorList
             binding.btnVolumeDown.imageTintList = iconColorList
@@ -617,8 +662,10 @@ class SidePanelView @JvmOverloads constructor(
     }
 
     companion object {
-        /** Width that fits the pencil and the chevron side by side. */
-        private const val BOTTOM_ROW_MIN_WIDTH_DP = 100
+        private const val MENU_RESIZE = 1
+        private const val MENU_SETTINGS = 2
+        private const val MENU_APP_INFO = 3
+        private const val MENU_REMOVE = 4
     }
 }
 

@@ -536,12 +536,11 @@
 
                     <View style="@style/App_SettingsDivider" />
 
-                    <!-- Picker Spacing (Gap) with Reset. Hidden: All Apps now takes the pinned panel's place, so there is no gap. -->
+                    <!-- Picker Spacing (Gap) with Reset -->
                     <LinearLayout
                         android:id="@+id/layout_picker_gap"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:visibility="gone"
                         android:orientation="vertical"
                         android:paddingHorizontal="16dp"
                         android:paddingTop="12dp"
@@ -619,9 +618,7 @@
                             app:tickVisible="false" />
                     </LinearLayout>
 
-                    <View
-                        style="@style/App_SettingsDivider"
-                        android:visibility="gone" />
+                    <View style="@style/App_SettingsDivider" />
 
                     <com.imi.smartedge.sidebar.panel.SettingsSwitchRow
                         android:id="@+id/feature_show_logs"
