@@ -803,11 +803,11 @@ class AppPickerPanelView @JvmOverloads constructor(
     }
 
     fun loadApps(forceRefresh: Boolean = false) {
-        // A full reload ends with the staggered entry animation. The adapter still holds
-        // the previous list until then, so keep it hidden instead of flashing it first.
-        if (forceRefresh || allApps.isEmpty()) rvPickerGrid.alpha = 0f
         updateColumns()
-        _scope.launch {
+        val job = _scope.launch {
+            // A full reload ends with the staggered entry animation. The adapter still holds
+            // the previous list until then, so keep it hidden instead of flashing it first.
+            if (forceRefresh || allApps.isEmpty()) rvPickerGrid.alpha = 0f
             val recommended = withContext(Dispatchers.IO) {
                 repository.getRecommendedApps(6)
             }
@@ -877,6 +877,10 @@ class AppPickerPanelView @JvmOverloads constructor(
                     }
                 }
             }
+        }
+        // A reload that is cancelled (the panel closed) or fails must not leave the list hidden.
+        job.invokeOnCompletion { cause ->
+            if (cause != null) rvPickerGrid.post { rvPickerGrid.alpha = 1f }
         }
     }
 
