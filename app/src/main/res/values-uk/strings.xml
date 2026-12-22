@@ -396,4 +396,10 @@
     <string name="grid_no_widget_space">Немає місця для цього віджета</string>
     <string name="grid_widgets">Віджети</string>
     <string name="grid_too_narrow">Виберіть більше стовпців або спочатку зменште віджет.</string>
+    <string name="drag_zone_panel_title">На панель</string>
+    <string name="drag_zone_cancel_title">Скасувати</string>
+    <string name="picker_back_to_panel">Назад до закріплених</string>
+    <string name="picker_chip_widgets">Віджети (%1$d)</string>
+    <string name="appearance_bottom_buttons">Кнопки внизу панелі</string>
+    <string name="appearance_bottom_buttons_desc">Стрілка «Усіх програм» і олівець редагування на обох панелях. Без них іконку можна перетягнути утриманням; щоб змінити розмір віджета, утримайте його й відпустіть: відкриється рамка.</string>
 </resources>

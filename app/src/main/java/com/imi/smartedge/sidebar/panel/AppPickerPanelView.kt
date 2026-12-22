@@ -50,6 +50,8 @@ class AppPickerPanelView @JvmOverloads constructor(
         const val VIEW_TYPE_APP = 0
         const val VIEW_TYPE_HEADER = 1
         const val VIEW_TYPE_DIVIDER = 2
+        /** Width that fits the pencil and the chevron side by side. */
+        private const val BOTTOM_ROW_MIN_WIDTH_DP = 100
     }
 
     private var widgetsVisible = false
@@ -60,6 +62,8 @@ class AppPickerPanelView @JvmOverloads constructor(
     var onAddWidget: ((android.appwidget.AppWidgetProviderInfo) -> Unit)? = null
     var onAppLaunched: (() -> Unit)? = null
     var onToggleApp: ((AppInfo, Boolean) -> Unit)? = null
+    /** The chevron in the bottom row: back to the pinned panel. */
+    var onBack: (() -> Unit)? = null
 
     private val pickerPanelCard: View
     private val rvPickerGrid: RecyclerView
@@ -68,6 +72,11 @@ class AppPickerPanelView @JvmOverloads constructor(
     private val btnSettings: ImageButton
     private val btnEdit: TextView
     private val tvHeader: TextView
+    private val bottomBar: LinearLayout
+    private val bottomSpacer: View
+    private val btnEditPen: ImageButton
+    private val btnBack: ImageButton
+    private var openedFromRight = true
     private val layoutSearchActionCard: View
     private val ivSearchActionIcon: ImageView
     private val tvSearchActionTitle: TextView
@@ -174,6 +183,13 @@ class AppPickerPanelView @JvmOverloads constructor(
         btnSettings = view.findViewById(R.id.btnPickerClose) 
         btnEdit = view.findViewById(R.id.btnPickerEdit)
         tvHeader = view.findViewById(R.id.tvPickerHeader)
+        bottomBar = view.findViewById(R.id.pickerBottomBar)
+        bottomSpacer = view.findViewById(R.id.pickerBottomSpacer)
+        btnEditPen = view.findViewById(R.id.btnPickerEditPen)
+        btnBack = view.findViewById(R.id.btnPickerBack)
+        btnEditPen.setOnClickListener { setEditMode(!isEditMode) }
+        btnBack.setOnClickListener { onBack?.invoke() }
+        updateBottomRow()
         layoutSearchActionCard = view.findViewById(R.id.layoutSearchActionCard)
         ivSearchActionIcon = view.findViewById(R.id.ivSearchActionIcon)
         tvSearchActionTitle = view.findViewById(R.id.tvSearchActionTitle)
@@ -400,6 +416,15 @@ class AppPickerPanelView @JvmOverloads constructor(
         findViewById<ImageView>(R.id.ivSearchIcon)?.imageTintList = android.content.res.ColorStateList.valueOf(subTextColor)
         btnSearchClear.imageTintList = android.content.res.ColorStateList.valueOf(subTextColor)
         btnSettings.imageTintList = android.content.res.ColorStateList.valueOf(subTextColor)
+        val controlBg = android.content.res.ColorStateList.valueOf(
+            if (isLightMode) Color.parseColor("#12000000") else Color.parseColor("#1FFFFFFF")
+        )
+        val controlTint = android.content.res.ColorStateList.valueOf(textColor)
+        listOf(btnEditPen, btnBack).forEach {
+            it.backgroundTintList = controlBg
+            it.imageTintList = controlTint
+        }
+        updateBottomRow()
 
         val searchBg = findViewById<View>(R.id.layoutSearchCapsule)
         val pillBgProducer = {
@@ -441,9 +466,34 @@ class AppPickerPanelView @JvmOverloads constructor(
         notificationAdapter.setIsLightMode(isLightMode)
     }
 
+    /** Places the bottom row for the side the panel opened on, as on the pinned panel. */
+    fun setSide(right: Boolean) {
+        openedFromRight = right
+        updateBottomRow()
+    }
+
+    private fun updateBottomRow() {
+        // One setting hides the bottom buttons on both panels.
+        bottomBar.visibility = if (panelPrefs.showBottomArrow) View.VISIBLE else View.GONE
+        bottomBar.layoutDirection = if (openedFromRight) View.LAYOUT_DIRECTION_LTR else View.LAYOUT_DIRECTION_RTL
+        btnBack.rotation = if (openedFromRight) 0f else 180f
+        val stacked = width in 1 until context.dpToPx(BOTTOM_ROW_MIN_WIDTH_DP)
+        bottomBar.orientation = if (stacked) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+        bottomSpacer.visibility = if (stacked) View.GONE else View.VISIBLE
+        btnEditPen.setImageResource(if (isEditMode) R.drawable.ic_check else R.drawable.ic_edit_pen)
+        btnEditPen.contentDescription =
+            context.getString(if (isEditMode) R.string.picker_btn_done else R.string.picker_btn_edit)
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (w != oldw) post { updateBottomRow() }
+    }
+
     fun setEditMode(enabled: Boolean) {
         if (isEditMode == enabled) return
         isEditMode = enabled
+        updateBottomRow()
         showWidgetTab(false)
         tvHeader.text = if (isEditMode) context.getString(R.string.picker_manage_panel) else context.getString(R.string.picker_all_apps)
         btnEdit.text = if (isEditMode) context.getString(R.string.picker_btn_done) else context.getString(R.string.picker_btn_edit)
@@ -554,6 +604,8 @@ class AppPickerPanelView @JvmOverloads constructor(
                 recommendedApps.forEach { list.add(PickerItem.App(it, isRecommended = true)) }
                 list.add(PickerItem.Divider("rec_div"))
             }
+            // "All apps" is a subheader like "Recommended", in place of the removed header row.
+            list.add(PickerItem.Header(title = context.getString(R.string.picker_all_apps)))
             allApps.forEach { list.add(PickerItem.App(it, isRecommended = false)) }
         } else {
             val matches = allApps.mapNotNull { app ->

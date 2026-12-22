@@ -173,6 +173,7 @@ class SidePanelView @JvmOverloads constructor(
         }
 
         binding.panelGrid.onRemoved = { refreshGrid(); onAppsChanged?.invoke() }
+        binding.panelGrid.onEditRequest = { key -> editWith(key) }
         binding.panelGrid.scroller = binding.rvPanelApps
         binding.rvPanelApps.setOnScrollChangeListener { _, _, y, _, _ ->
             if (panelPrefs.rememberScroll && !binding.panelGrid.editing) panelPrefs.lastSidebarScroll = y
@@ -385,10 +386,6 @@ class SidePanelView @JvmOverloads constructor(
     fun updateSideLayout() {
         val isRight = openedFromRight
         binding.btnClose.rotation = if (isRight) 180f else 0f
-        // One column is too narrow for the pencil and the chevron side by side.
-        binding.bottomBar.orientation =
-            if (store.grid.columns == 1) android.widget.LinearLayout.VERTICAL
-            else android.widget.LinearLayout.HORIZONTAL
 
         val scale = getFinalScaleFactor()
         val lp = binding.panelCard.layoutParams
@@ -396,6 +393,15 @@ class SidePanelView @JvmOverloads constructor(
         lp.width = (store.cellWidth * store.grid.columns + context.dpToPx(16))
             .coerceAtMost(resources.displayMetrics.widthPixels - context.dpToPx(24))
         binding.panelCard.layoutParams = lp
+
+        // The chevron sits on the panel's screen-edge side, the pencil in the other corner.
+        // When both don't fit side by side, the pencil stacks above the chevron.
+        val stacked = lp.width < context.dpToPx(BOTTOM_ROW_MIN_WIDTH_DP)
+        binding.bottomBar.orientation =
+            if (stacked) android.widget.LinearLayout.VERTICAL else android.widget.LinearLayout.HORIZONTAL
+        binding.bottomSpacer.visibility = if (stacked) View.GONE else View.VISIBLE
+        binding.bottomBar.layoutDirection = if (isRight) View.LAYOUT_DIRECTION_LTR else View.LAYOUT_DIRECTION_RTL
+        updateBottomButtons()
 
         // Calculate maximum allowed height for the RecyclerView to ensure the panel fits on screen
         val displayMetrics = context.resources.displayMetrics
@@ -405,6 +411,9 @@ class SidePanelView @JvmOverloads constructor(
         // Subtract estimated height of other UI elements (paddings, tools, close button)
         // Top Padding (12) + Bottom Padding (8) + Tools Margin (4) + Close Btn (48) = 72dp
         var nonAppHeightDp = 72f
+        if (stacked && binding.btnClose.visibility == View.VISIBLE &&
+            binding.btnEditPanel.visibility == View.VISIBLE
+        ) nonAppHeightDp += 48f
         
         val isGameMode = false // panelPrefs.getGameApps().contains(panelPrefs.currentForegroundPackage)
         val showSysInfoEffective = panelPrefs.showSysInfo || isGameMode
@@ -454,6 +463,12 @@ class SidePanelView @JvmOverloads constructor(
 
     fun revealWidget(id: Int) = binding.panelGrid.revealWidget(id)
 
+    /** Opens edit mode with one item selected, so its resize frame shows. */
+    fun editWith(key: String) {
+        setGridEditing(true)
+        binding.panelGrid.select(key)
+    }
+
     fun scrollToTop() = binding.rvPanelApps.smoothScrollTo(0, 0)
 
     fun scrollToBottom() = binding.rvPanelApps.smoothScrollTo(0, binding.panelGrid.height)
@@ -464,6 +479,14 @@ class SidePanelView @JvmOverloads constructor(
     fun animatePickerToggle(isOpen: Boolean) {
         val targetRotation = if (isOpen) 90f else (if (openedFromRight) 180f else 0f)
         springRotation.animateToFinalPosition(targetRotation)
+    }
+
+    /** One setting hides both bottom buttons; inside a folder only Back is shown. */
+    private fun updateBottomButtons() {
+        val inFolder = navigationStack.isNotEmpty()
+        val visible = !inFolder && panelPrefs.showBottomArrow
+        binding.btnClose.visibility = if (visible) View.VISIBLE else View.GONE
+        binding.btnEditPanel.visibility = if (visible) View.VISIBLE else View.GONE
     }
 
     fun navigateBack() {
@@ -477,8 +500,7 @@ class SidePanelView @JvmOverloads constructor(
     private fun updateNavigationUI() {
         val inFolder = navigationStack.isNotEmpty()
         binding.btnBack.visibility = if (inFolder) View.VISIBLE else View.GONE
-        binding.btnClose.visibility = if (inFolder || !panelPrefs.showBottomArrow) View.GONE else View.VISIBLE
-        binding.btnEditPanel.visibility = if (inFolder) View.GONE else View.VISIBLE
+        updateBottomButtons()
         applyTheme()
         updateSideLayout()
     }
@@ -593,4 +615,10 @@ class SidePanelView @JvmOverloads constructor(
         super.onDetachedFromWindow()
         updateHandler.removeCallbacks(updateRunnable)
     }
+
+    companion object {
+        /** Width that fits the pencil and the chevron side by side. */
+        private const val BOTTOM_ROW_MIN_WIDTH_DP = 100
+    }
 }
+

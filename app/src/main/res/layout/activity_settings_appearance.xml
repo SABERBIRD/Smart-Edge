@@ -718,7 +718,8 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         app:rowIcon="@drawable/ic_row_scroll_arrow"
-                        app:rowTitle="@string/appearance_show_bottom_arrow" />
+                        app:rowSummary="@string/appearance_bottom_buttons_desc"
+                        app:rowTitle="@string/appearance_bottom_buttons" />
 
                     <View style="@style/App_SettingsDivider" />
 

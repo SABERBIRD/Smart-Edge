@@ -140,6 +140,8 @@ class FloatingPanelService : Service() {
 
     companion object {
         const val TAG = "FloatingPanelService"
+        /** How long the finger rests on "Back to panel" before the icon returns to the grid. */
+        private const val BACK_TO_PANEL_DWELL_MS = 300L
         var isRunning = false
             private set
             
@@ -833,6 +835,7 @@ class FloatingPanelService : Service() {
         val themedContext = android.view.ContextThemeWrapper(this, R.style.Theme_SidePanel_M3)
         pickerPanelView = AppPickerPanelView(themedContext).apply {
             onClose = { closePicker() }
+            onBack = { closePicker() }
             onAppLaunched = { closePanel() }
             onAddWidget = { info ->
                 val fromRight = isPanelOpenedFromRight
@@ -845,8 +848,10 @@ class FloatingPanelService : Service() {
                                 openPicker(enableEditMode = true)
                                 pickerPanelView?.showWidgetTab(true)
                             } else {
+                                // The new widget shows on the pinned panel, selected in edit mode.
                                 closePicker()
                                 sidePanelView?.refreshGrid()
+                                sidePanelView?.editWith("widget:$resultCode")
                                 sidePanelView?.revealWidget(resultCode)
                             }
                         }
@@ -874,6 +879,7 @@ class FloatingPanelService : Service() {
     private val sideRect = android.graphics.Rect()
     private val dragOrigin = IntArray(2)
     private var lastAddedApp: String? = null
+    private var returnToGridEditing = false
     private val pickerRect = android.graphics.Rect()
 
     private fun initRootLayout() {
@@ -1101,9 +1107,12 @@ class FloatingPanelService : Service() {
 
     private val autoCloseHandler = Handler(Looper.getMainLooper())
     private val autoCloseRunnable = Runnable {
-        if (isPanelOpen) {
-            closePanel()
-        }
+        if (!isPanelOpen) return@Runnable
+        // Never close under the user's hands: while editing or dragging, wait for another round.
+        val busy = sidePanelView?.isGridEditing == true ||
+            pickerPanelView?.isEditMode == true ||
+            dragOverlay?.visibility == View.VISIBLE
+        if (busy) resetAutoCloseTimer() else closePanel()
     }
 
     private fun resetAutoCloseTimer() {
@@ -1226,6 +1235,8 @@ class FloatingPanelService : Service() {
     private fun openPicker(enableEditMode: Boolean = false) {
         if (isPickerOpen) return
         isPickerOpen = true
+        // Coming back from All Apps returns to edit mode if it was on.
+        returnToGridEditing = sidePanelView?.isGridEditing == true
         sidePanelView?.setGridEditing(false)
         sidePanelView?.visibility = View.INVISIBLE
         pickerPanelView?.let { picker ->
@@ -1234,6 +1245,7 @@ class FloatingPanelService : Service() {
             picker.loadApps()
             picker.setOnClickListener { }
             val isRight = isPanelOpenedFromRight
+            picker.setSide(isRight)
             positionPicker(picker, isRight)
             picker.alpha = 0f
             picker.visibility = View.VISIBLE
@@ -1283,6 +1295,8 @@ class FloatingPanelService : Service() {
         }
         // The pinned panel returns underneath while All Apps animates out above it.
         if (isPanelOpen) sidePanelView?.visibility = View.VISIBLE
+        if (isPanelOpen && returnToGridEditing) sidePanelView?.setGridEditing(true)
+        returnToGridEditing = false
         lastAddedApp?.let { id -> sidePanelView?.post { sidePanelView?.scrollToApp(id) } }
         lastAddedApp = null
         pickerPanelView?.let { picker ->
@@ -1450,9 +1464,14 @@ class FloatingPanelService : Service() {
         }
     }
 
-    /** Pinned-grid drags that leave the panel: the panel shrinks to a strip beside the zones. */
+    /**
+     * Pinned-grid drags that leave the panel: the panel hides and the zones show, with "Back to
+     * panel" and "Cancel" beside the Window zone. Resting on "Back to panel" for a moment returns
+     * the icon to the grid so it can be moved on.
+     */
     private val splitHost = object : PanelGridLayout.SplitDragHost {
         private var packageName: String? = null
+        private var panelZoneSince = 0L
 
         override fun isOutsidePanel(rawX: Float, rawY: Float): Boolean {
             val bounds = sidePanelView?.panelBounds() ?: return false
@@ -1462,14 +1481,22 @@ class FloatingPanelService : Service() {
         override fun onSplitDragStart(app: AppInfo, icon: android.graphics.drawable.Drawable?, rawX: Float, rawY: Float) {
             packageName = app.packageName
             resetAutoCloseTimer()
-            showDragOverlay(true, strip = true, icon = icon)
+            panelZoneSince = 0L
+            showDragOverlay(true, pinned = true, icon = icon)
             dragOverlay?.updateForDrag(rawX, rawY, panelPrefs.hapticEnabled)
         }
 
         override fun onSplitDragMove(rawX: Float, rawY: Float): Boolean {
             resetAutoCloseTimer()
             val zone = dragOverlay?.updateForDrag(rawX, rawY, panelPrefs.hapticEnabled)
-            if (zone != DragDropOverlayView.Zone.PANEL) return false
+            if (zone != DragDropOverlayView.Zone.PANEL) {
+                panelZoneSince = 0L
+                return false
+            }
+            val now = android.os.SystemClock.uptimeMillis()
+            if (panelZoneSince == 0L) panelZoneSince = now
+            if (now - panelZoneSince < BACK_TO_PANEL_DWELL_MS) return false
+            panelZoneSince = 0L
             packageName = null
             showDragOverlay(false)
             return true
@@ -1487,12 +1514,12 @@ class FloatingPanelService : Service() {
         }
     }
 
-    private fun showDragOverlay(show: Boolean, strip: Boolean = false, icon: android.graphics.drawable.Drawable? = null) {
+    private fun showDragOverlay(show: Boolean, pinned: Boolean = false, icon: android.graphics.drawable.Drawable? = null) {
         if (show) {
             initDragOverlay()
             val overlay = dragOverlay ?: return
             overlay.refreshTheme(panelPrefs)
-            overlay.configure(isPanelOpenedFromRight, dragSource(strip), strip, icon)
+            overlay.configure(isPanelOpenedFromRight, pinned, icon)
             if (!overlay.isAttachedToWindow && dragOverlayParams != null) {
                 try {
                     windowManager.addView(overlay, dragOverlayParams)
@@ -1502,7 +1529,7 @@ class FloatingPanelService : Service() {
             overlay.animate().cancel()
             overlay.alpha = 0f
             overlay.animate().alpha(1f).setDuration(180).start()
-            setDragPanelReceded(true, hidden = strip)
+            setDragPanelReceded(true, hidden = pinned)
         } else {
             setDragPanelReceded(false)
             val overlay = dragOverlay ?: return
@@ -1520,19 +1547,8 @@ class FloatingPanelService : Service() {
         }
     }
 
-    /** Where the drag started on screen: the pinned panel, or All Apps at mid height. */
-    private fun dragSource(pinned: Boolean): android.graphics.Rect {
-        if (pinned) sidePanelView?.panelBounds()?.let { return it }
-        val bounds = android.graphics.Rect()
-        pickerPanelView?.getGlobalVisibleRect(bounds)
-        val middle = resources.displayMetrics.heightPixels / 2
-        bounds.top = middle
-        bounds.bottom = middle
-        return bounds
-    }
-
     private fun setDragPanelReceded(receded: Boolean, hidden: Boolean = false) {
-        // A pinned drag hides the panel; the overlay draws it as a strip instead.
+        // A pinned drag hides the panel; the overlay offers "Back to panel" instead.
         val targetAlpha = if (!receded) 1f else if (hidden) 0f else 0.16f
         val targetScale = if (receded) 0.96f else 1f
         listOfNotNull(sidePanelView, pickerPanelView).forEach { panel ->

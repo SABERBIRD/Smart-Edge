@@ -282,11 +282,14 @@
                 app:layout_constraintTop_toBottomOf="@id/toolsContainer"
                 app:layout_constraintBottom_toBottomOf="parent" />
 
-            <!-- Bottom row: edit pencil next to the chevron. Stacks vertically in one column. -->
+            <!-- Bottom row: the chevron sits on the panel's screen-edge side and the edit pencil in
+                 the opposite corner. On a narrow panel the pencil stacks above the chevron. -->
             <LinearLayout
                 android:id="@+id/bottomBar"
-                android:layout_width="wrap_content"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
+                android:paddingStart="2dp"
+                android:paddingEnd="2dp"
                 android:gravity="center"
                 android:orientation="horizontal"
                 app:layout_constraintBottom_toBottomOf="parent"
@@ -306,6 +309,12 @@
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_edit_pen"
                 android:tint="#D9FFFFFF" />
+
+            <Space
+                android:id="@+id/bottomSpacer"
+                android:layout_width="0dp"
+                android:layout_height="0dp"
+                android:layout_weight="1" />
 
             <!-- Chevron at bottom of pill (now handles picker toggle) -->
             <ImageButton

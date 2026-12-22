@@ -280,10 +280,10 @@ class SettingsMainActivity : AppCompatActivity() {
             "feature_hide_bg"
         ))
         allSettings.add(SettingItem(
-            getString(R.string.appearance_show_bottom_arrow),
-            "Display indicator arrow below panel",
+            getString(R.string.appearance_bottom_buttons),
+            "All Apps arrow and edit pencil below the panel",
             catAppearance,
-            "arrow indicator bottom chevron toggle expand",
+            "arrow indicator bottom chevron toggle expand pencil edit buttons",
             AppearanceSettingsActivity::class.java,
             "feature_show_bottom_arrow"
         ))

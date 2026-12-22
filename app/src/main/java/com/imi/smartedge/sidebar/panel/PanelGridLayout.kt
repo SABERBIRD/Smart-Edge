@@ -61,6 +61,9 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var outside = false
 
+    /** False after the icon came back from the zones, until the finger is over the panel again. */
+    private var handOffArmed = true
+
     /** Receives an app dragged out of the panel while drag-to-split is on. */
     interface SplitDragHost {
         fun isOutsidePanel(rawX: Float, rawY: Float): Boolean
@@ -84,6 +87,9 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
 
     val isDragging
         get() = dragArmed || moving
+
+    /** A widget held and released in place asks for edit mode with that widget selected. */
+    var onEditRequest: ((String) -> Unit)? = null
 
     var editing = false
         set(value) {
@@ -189,6 +195,14 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
         }
     }
 
+    /** Selects an item in edit mode, showing its resize frame. */
+    fun select(key: String) {
+        if (!editing) return
+        selected = key
+        doOnNextLayout { if (editing && positions.containsKey(key)) invalidate() }
+        invalidate()
+    }
+
     fun rowOf(identifier: String) = positions["app:" + identifier]?.y ?: 0
 
     private fun usedRows(map: Map<String, Cell>) = map.values.maxOfOrNull { it.y + it.h } ?: 0
@@ -250,6 +264,13 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
 
     private var childCancelled = false
 
+    /** A widget gets twice the slop while being held, since its own views may shift the finger. */
+    private fun movedPastLongPressSlop(ev: MotionEvent): Boolean {
+        val slop = ViewConfiguration.get(context).scaledTouchSlop *
+            (if (pressed?.startsWith("widget:") == true) 2 else 1)
+        return maxOf(abs(ev.x - startX), abs(ev.y - startY)) > slop
+    }
+
     private fun movedPastSlop(ev: MotionEvent) =
         maxOf(abs(ev.x - startX), abs(ev.y - startY)) > ViewConfiguration.get(context).scaledTouchSlop
 
@@ -275,12 +296,17 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
                 cancel.recycle()
             }
             if (ev.actionMasked == MotionEvent.ACTION_UP && !moving && !outside && !movedPastSlop(ev)) {
-                // Picked up and put back in place: nothing happens.
+                // Picked up and put back in place: an app stays as it was; a widget opens edit
+                // mode with its resize frame, as on the home screen.
+                val key = pressed
                 resetGesture()
+                if (key?.startsWith("widget:") == true) onEditRequest?.invoke(key)
                 return true
             }
             return onTouchEvent(ev)
-        } else if (ev.actionMasked != MotionEvent.ACTION_MOVE || movedPastSlop(ev)) {
+        } else if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
+            removeCallbacks(longPress)
+        } else if (ev.actionMasked == MotionEvent.ACTION_MOVE && movedPastLongPressSlop(ev)) {
             removeCallbacks(longPress)
         }
         super.dispatchTouchEvent(ev)
@@ -348,19 +374,24 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
 
     /**
      * Hands an app dragged past the panel's edge to [splitHost], and takes it back when the host
-     * reports the finger over the shrunk panel. Returns true while the host owns the drag.
+     * reports that the finger rested on "Back to panel". Returns true while the host owns the drag.
      */
     private fun dragOutside(ev: MotionEvent): Boolean {
         val host = splitHost ?: return false
         if (outside) {
             if (!host.onSplitDragMove(ev.rawX, ev.rawY)) return true
             outside = false
+            handOffArmed = false
             views[pressed]?.alpha = 1f
             return false
         }
         val app = apps[pressed] ?: return false
         if (!prefs.dragToSplit || app.type != AppInfo.Type.APP) return false
-        if (!host.isOutsidePanel(ev.rawX, ev.rawY)) return false
+        if (!host.isOutsidePanel(ev.rawX, ev.rawY)) {
+            handOffArmed = true
+            return false
+        }
+        if (!handOffArmed) return false
         outside = true
         preview = null
         lastTarget = null
@@ -524,6 +555,7 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
 
     private fun resetGesture() {
         removeCallbacks(longPress)
+        handOffArmed = true
         views.values.forEach { v ->
             v.animate().cancel()
             v.alpha = 1f

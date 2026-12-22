@@ -43,6 +43,11 @@ class AppPickerActivity : AppCompatActivity() {
 
     private var allApps: List<AppInfo> = emptyList()
     private var showPinnedOnly: Boolean = false
+    private var showWidgets: Boolean = false
+    private val widgetAdapter by lazy { WidgetAdapter() }
+    private val widgetHost by lazy { android.appwidget.AppWidgetHost(applicationContext, PANEL_HOST_ID) }
+    private val widgetManager by lazy { android.appwidget.AppWidgetManager.getInstance(this) }
+    private val gridStore by lazy { PanelGridStore(this) }
     private var currentQuery: String = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -107,6 +112,8 @@ class AppPickerActivity : AppCompatActivity() {
     private fun setupFilters() {
         binding.chipGroupFilter.setOnCheckedStateChangeListener { _, checkedIds ->
             showPinnedOnly = checkedIds.firstOrNull() == R.id.chipFilterPinned
+            showWidgets = checkedIds.firstOrNull() == R.id.chipFilterWidgets
+            binding.rvAllApps.adapter = if (showWidgets) widgetAdapter else pickerAdapter
             applyFilters()
         }
     }
@@ -146,9 +153,15 @@ class AppPickerActivity : AppCompatActivity() {
         binding.tvPinnedCountBadge.text = getString(R.string.picker_pinned_badge, pinnedCount)
         binding.chipFilterAll.text = getString(R.string.picker_chip_all, allApps.size)
         binding.chipFilterPinned.text = getString(R.string.picker_chip_pinned, pinnedCount)
+        binding.chipFilterWidgets.text =
+            getString(R.string.picker_chip_widgets, gridStore.items().count { it.widgetId != null })
     }
 
     private fun applyFilters() {
+        if (showWidgets) {
+            applyWidgetFilter()
+            return
+        }
         val trimmed = currentQuery.trim()
         val filtered = allApps.filter { app ->
             val matchesPinned = !showPinnedOnly || panelPrefs.isInPanel(app.identifier)
@@ -166,6 +179,110 @@ class AppPickerActivity : AppCompatActivity() {
                 if (showPinnedOnly && trimmed.isEmpty()) R.string.picker_empty_pinned
                 else R.string.picker_empty_title
             )
+        }
+    }
+
+    /** One row of the Widgets tab: a widget on the panel, or a provider that can be added. */
+    private class WidgetRow(
+        val info: android.appwidget.AppWidgetProviderInfo,
+        val label: String,
+        val app: String,
+        val widgetId: Int?
+    )
+
+    /** Widgets on the panel first, then every widget the apps offer, like the pinned apps list. */
+    private fun applyWidgetFilter() {
+        val trimmed = currentQuery.trim()
+        val pm = packageManager
+        fun appLabel(pkg: String) = runCatching {
+            pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+        }.getOrDefault(pkg)
+        val added = gridStore.items().mapNotNull { item ->
+            val id = item.widgetId ?: return@mapNotNull null
+            val info = widgetManager.getAppWidgetInfo(id) ?: return@mapNotNull null
+            WidgetRow(info, info.loadLabel(pm), appLabel(info.provider.packageName), id)
+        }
+        val offered = widgetManager.installedProviders
+            .map { WidgetRow(it, it.loadLabel(pm), appLabel(it.provider.packageName), null) }
+            .sortedBy { it.label.lowercase() }
+        val rows = (added + offered).filter {
+            trimmed.isEmpty() || it.label.contains(trimmed, true) || it.app.contains(trimmed, true)
+        }
+        widgetAdapter.submit(rows)
+        val isEmpty = rows.isEmpty() && binding.progressLoading.visibility != View.VISIBLE
+        binding.layoutEmpty.visibility = if (isEmpty) View.VISIBLE else View.GONE
+        if (isEmpty) binding.tvEmptyTitle.setText(R.string.picker_empty_title)
+    }
+
+    /** Adds a widget to the first free cell of the panel. No system widget picker is shown. */
+    private fun addWidget(info: android.appwidget.AppWidgetProviderInfo) {
+        val receiver = object : android.os.ResultReceiver(android.os.Handler(mainLooper)) {
+            override fun onReceiveResult(resultCode: Int, data: Bundle?) {
+                notifyPanelRefresh()
+                updateCounts()
+                if (showWidgets) applyWidgetFilter()
+            }
+        }
+        if (!WidgetBindActivity.add(this, widgetHost, info, receiver)) {
+            updateCounts()
+            if (showWidgets) applyWidgetFilter()
+        }
+    }
+
+    private fun removeWidget(id: Int) {
+        widgetHost.deleteAppWidgetId(id)
+        gridStore.save(gridStore.items().filter { it.widgetId != id })
+        notifyPanelRefresh()
+        updateCounts()
+        applyWidgetFilter()
+    }
+
+    private inner class WidgetAdapter : RecyclerView.Adapter<WidgetAdapter.Holder>() {
+        private var rows = emptyList<WidgetRow>()
+
+        inner class Holder(itemView: View) : RecyclerView.ViewHolder(itemView) {
+            val card: MaterialCardView = itemView.findViewById(R.id.cardAppItem)
+            val ivIcon: ImageView = itemView.findViewById(R.id.ivPickerIcon)
+            val tvName: TextView = itemView.findViewById(R.id.tvPickerName)
+            val tvPkg: TextView = itemView.findViewById(R.id.tvPickerPkg)
+            val switchInPanel: MaterialSwitch = itemView.findViewById(R.id.switchInPanel)
+        }
+
+        @android.annotation.SuppressLint("NotifyDataSetChanged")
+        fun submit(list: List<WidgetRow>) {
+            rows = list
+            notifyDataSetChanged()
+        }
+
+        override fun getItemCount() = rows.size
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) =
+            Holder(LayoutInflater.from(parent.context).inflate(R.layout.item_app_picker_m3, parent, false))
+
+        override fun onBindViewHolder(holder: Holder, position: Int) {
+            val row = rows[position]
+            val size = gridStore.bounds(row.info).default
+            holder.tvName.text = row.label
+            holder.tvPkg.text = "${row.app} · ${size.w}×${size.h}"
+            Glide.with(this@AppPickerActivity).clear(holder.ivIcon)
+            holder.ivIcon.setImageDrawable(
+                row.info.loadPreviewImage(this@AppPickerActivity, 0)
+                    ?: row.info.loadIcon(this@AppPickerActivity, 0)
+            )
+            val added = row.widgetId != null
+            pickerAdapter.styleCard(holder.card, added)
+            holder.switchInPanel.setOnCheckedChangeListener(null)
+            holder.switchInPanel.isChecked = added
+            holder.switchInPanel.setOnCheckedChangeListener { _, checked ->
+                val id = row.widgetId
+                if (!checked && id != null) removeWidget(id)
+                else if (checked && id == null) {
+                    // The provider row stays available for another copy; the new widget gets its own row.
+                    holder.switchInPanel.isChecked = false
+                    addWidget(row.info)
+                }
+            }
+            holder.card.setOnClickListener { holder.switchInPanel.toggle() }
         }
     }
 
@@ -242,6 +359,8 @@ class AppPickerActivity : AppCompatActivity() {
                 holder.switchInPanel.toggle()
             }
         }
+
+        fun styleCard(card: MaterialCardView, isPinned: Boolean) = applyCardStyle(card, isPinned)
 
         private fun applyCardStyle(card: MaterialCardView, isPinned: Boolean) {
             val density = resources.displayMetrics.density
