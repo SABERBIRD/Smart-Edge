@@ -79,6 +79,9 @@ class SidePanelView @JvmOverloads constructor(
             }
         }
     }
+
+    /** The side the panel was opened from this time; with "both sides" it differs per opening. */
+    var openedFromRight = panelPrefs.panelSide != PanelPreferences.SIDE_LEFT
     
     // Track folder navigation
     private val navigationStack = java.util.ArrayDeque<String>()
@@ -117,7 +120,7 @@ class SidePanelView @JvmOverloads constructor(
 
     private val gestureDetector = android.view.GestureDetector(context, object : android.view.GestureDetector.SimpleOnGestureListener() {
         override fun onFling(e1: android.view.MotionEvent?, e2: android.view.MotionEvent, velocityX: Float, velocityY: Float): Boolean {
-            val isRight = panelPrefs.panelSide == PanelPreferences.SIDE_RIGHT
+            val isRight = openedFromRight
             if (Math.abs(velocityY) > Math.abs(velocityX)) return false
             if (isRight && velocityX > 1200f) {
                 onClose?.invoke()
@@ -380,7 +383,7 @@ class SidePanelView @JvmOverloads constructor(
     }
 
     fun updateSideLayout() {
-        val isRight = panelPrefs.panelSide == PanelPreferences.SIDE_RIGHT
+        val isRight = openedFromRight
         binding.btnClose.rotation = if (isRight) 180f else 0f
         // One column is too narrow for the pencil and the chevron side by side.
         binding.bottomBar.orientation =
@@ -459,7 +462,7 @@ class SidePanelView @JvmOverloads constructor(
         binding.rvPanelApps.smoothScrollTo(0, binding.panelGrid.rowOf(identifier) * store.cellHeight)
 
     fun animatePickerToggle(isOpen: Boolean) {
-        val targetRotation = if (isOpen) 90f else (if (panelPrefs.panelSide == PanelPreferences.SIDE_RIGHT) 180f else 0f)
+        val targetRotation = if (isOpen) 90f else (if (openedFromRight) 180f else 0f)
         springRotation.animateToFinalPosition(targetRotation)
     }
 
