@@ -31,11 +31,15 @@ and let go opens a menu).
   - widget: "Resize", "Widget settings" (only when the widget has a settings
     screen) and "Remove" (asks first, since the widget may lose its setup).
   Choosing an item or touching outside closes the menu.
-  The menu uses the panel's own look (the selected panel style and colours),
-  not a plain system popup (agreed 23.12.2026).
+  The menu uses the panel's own look (the selected panel style, colours,
+  border and corner radius), not a plain system popup (agreed 23.12.2026). It
+  opens by the finger, below the touch point, or above it when there is no
+  room below, and always stays on the screen.
 - **Resize** shows the frame on that widget: drag inside it to move, drag a
-  handle to resize. There is no Done button: a tap outside the frame or Back
-  closes it, as on the home screen. The handles sit inside the widget (never
+  handle to resize. There is no Done button: any tap or hold anywhere except
+  the framed widget (another icon, empty space, outside the panel) or Back
+  closes it at once and returns to the normal state, as on the home screen
+  (agreed 23.12.2026). That touch does nothing else. The handles sit inside the widget (never
   clipped by the panel edge), have a 48 dp touch area, and are excluded from
   the system back gesture near the screen edge.
 - **After dragging a resizable widget** and letting go, its resize frame
@@ -94,6 +98,9 @@ and let go opens a menu).
   work again.
 - The column choice for All Apps (2 or 3) is a slider in a dialog
   (requested by the owner).
+- Closing All Apps (agreed 23.12.2026): one tap anywhere outside All Apps
+  and the pinned panel, or one Back swipe, always closes All Apps; the next
+  one closes the panel. A tap on the pinned column itself still opens the app.
 - Back with All Apps open closes it on the first press, also when the search
   field has focus but no keyboard is shown (upstream needed two presses).
 - The Widgets tab switches at once and shows a spinner while the list loads in
@@ -138,7 +145,13 @@ and let go opens a menu).
   widget is told its real size and is not zoomed, so it shows the same
   content and text size as on the home screen at any column count. The resize
   frame steps in whole home-screen cells. A widget wider than the panel is
-  limited to the panel's width.
+  limited to the panel's width. A widget is never shown smaller than the
+  minimum size it allows (a widget squeezed below it can draw nothing).
+- Visible rows (explained 23.12.2026): the panel's max height is multiplied by
+  the icon scale, as in upstream. Our cells keep their shape and grow exactly
+  with the scale, so the panel shows the same number of rows at any scale;
+  upstream rows have parts that don't scale, so its row count drifts a
+  little. Left as is.
 - No system widget picker window (it is broken on the owner's Nothing phone).
   Android's own "allow to create widgets" prompt can still appear once.
 

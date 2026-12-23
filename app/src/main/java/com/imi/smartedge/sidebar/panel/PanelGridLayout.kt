@@ -94,7 +94,7 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
         get() = dragArmed || moving
 
     /** An app or widget held and released in place asks for its menu, as on the home screen. */
-    var onItemMenu: ((key: String, anchor: View) -> Unit)? = null
+    var onItemMenu: ((key: String, anchor: View, rawX: Float, rawY: Float) -> Unit)? = null
 
     /** A plain tap inside a widget; it may open an app through the widget itself. */
     var onWidgetTap: (() -> Unit)? = null
@@ -356,7 +356,7 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
                 val key = pressed
                 val anchor = key?.let { views[it] }
                 resetGesture()
-                if (key != null && anchor != null) onItemMenu?.invoke(key, anchor)
+                if (key != null && anchor != null) onItemMenu?.invoke(key, anchor, ev.rawX, ev.rawY)
                 return true
             }
             return onTouchEvent(ev)
@@ -392,6 +392,12 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
                 pressed = if (resize != null) active else keyAt(ev.x, ev.y)
                 // While the frame is shown, only the framed widget moves or resizes.
                 if (editing && pressed != active) pressed = null
+                // A tap or hold anywhere but the framed widget closes the frame at once.
+                if (editing && pressed == null) {
+                    resetGesture()
+                    post { if (editing) onEditDone?.invoke() }
+                    return true
+                }
                 startCell = positions[pressed]
                 edge = resize ?: Edge.MOVE
                 // Swiping scrolls the list. A selected item or resize handle moves immediately.

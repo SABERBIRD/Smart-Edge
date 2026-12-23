@@ -207,7 +207,7 @@ class SidePanelView @JvmOverloads constructor(
         }
 
         binding.panelGrid.onRemoved = { refreshGrid(); onAppsChanged?.invoke() }
-        binding.panelGrid.onItemMenu = { key, anchor -> showItemMenu(key, anchor) }
+        binding.panelGrid.onItemMenu = { key, anchor, x, y -> showItemMenu(key, anchor, x, y) }
         binding.panelGrid.onEditDone = { setGridEditing(false) }
         binding.panelGrid.onResizeAfterDrag = { key -> editWith(key) }
         binding.panelGrid.onWidgetTap = { onWidgetTap?.invoke() }
@@ -525,7 +525,7 @@ class SidePanelView @JvmOverloads constructor(
     private var itemMenu: android.widget.PopupWindow? = null
 
     /** The hold menu, drawn in the selected panel design rather than as a plain system menu. */
-    private fun showItemMenu(key: String, anchor: View) {
+    private fun showItemMenu(key: String, anchor: View, rawX: Float, rawY: Float) {
         val widgetId = key.removePrefix("widget:").toIntOrNull()
         val entries = mutableListOf<Pair<Int, Int>>()
         if (widgetId != null) {
@@ -545,7 +545,9 @@ class SidePanelView @JvmOverloads constructor(
             orientation = LinearLayout.VERTICAL
             val pad = (6 * density).toInt()
             setPadding(0, pad, 0, pad)
-            background = style.background.constantState?.newDrawable(resources)?.mutate() ?: style.background
+            // A fresh drawable with the panel's own radius and border. (A copy made through
+            // constantState was rescaled for the screen density, which made the corners huge.)
+            background = style.background
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                 elevation = 8 * density
                 clipToOutline = true
@@ -588,11 +590,44 @@ class SidePanelView @JvmOverloads constructor(
         popup.setOnDismissListener { if (itemMenu === popup) itemMenu = null }
         itemMenu?.dismiss()
         itemMenu = popup
+        // Show it by the finger, inside the screen: below the touch point, or above it when there
+        // is no room below. (Anchoring to the item put it under a widget's hidden lower part.)
+        list.measure(
+            View.MeasureSpec.makeMeasureSpec(resources.displayMetrics.widthPixels, View.MeasureSpec.AT_MOST),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        )
+        val root = IntArray(2).also { anchor.rootView.getLocationOnScreen(it) }
+        val screenW = anchor.rootView.width
+        val screenH = anchor.rootView.height
+        val margin = (8 * density).toInt()
+        val gap = (12 * density).toInt()
+        val touchX = (rawX - root[0]).toInt()
+        val touchY = (rawY - root[1]).toInt()
+        val w = list.measuredWidth
+        val h = list.measuredHeight
+        val x = (if (openedFromRight) touchX - w else touchX).coerceIn(margin, (screenW - w - margin).coerceAtLeast(margin))
+        val below = touchY + gap
+        val y = if (below + h <= screenH - margin) below else (touchY - gap - h).coerceAtLeast(margin)
         try {
-            popup.showAsDropDown(anchor, 0, (4 * density).toInt())
+            popup.showAtLocation(anchor.rootView, android.view.Gravity.NO_GRAVITY, x, y)
         } catch (e: RuntimeException) {
             android.util.Log.w("SidePanelView", "Cannot show the item menu", e)
         }
+    }
+
+    private val panelLocation = IntArray(2)
+
+    /**
+     * Whether a screen point falls on the visible panel. The view itself spans the screen's
+     * height, so its own bounds would also take touches above and below the panel.
+     */
+    fun containsPanelAt(rawX: Float, rawY: Float): Boolean {
+        val panel = binding.panelContainer
+        if (panel.visibility != View.VISIBLE) return false
+        panel.getLocationOnScreen(panelLocation)
+        val x = rawX - panelLocation[0]
+        val y = rawY - panelLocation[1]
+        return x >= 0 && y >= 0 && x < panel.width * panel.scaleX && y < panel.height * panel.scaleY
     }
 
     fun navigateBack() {

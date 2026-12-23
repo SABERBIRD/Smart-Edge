@@ -73,6 +73,19 @@ internal class PanelGridStore(val context: Context) {
         return ceil(homeCells * WIDGET_CELL_HEIGHT_DP / cellDp - 0.05).toInt().coerceAtLeast(1)
     }
 
+    /**
+     * Keeps a widget at least as big as it allows: a widget squeezed below its own minimum can
+     * draw nothing at all. Sizes saved by older test builds could be that small.
+     */
+    private fun withinWidgetLimits(item: GridItem): GridItem {
+        val id = item.widgetId ?: return item
+        val info = runCatching { AppWidgetManager.getInstance(context).getAppWidgetInfo(id) }.getOrNull() ?: return item
+        val b = bounds(info)
+        val w = item.home.w.coerceIn(b.min.w, b.max.w.coerceAtLeast(b.min.w))
+        val h = item.home.h.coerceIn(b.min.h, b.max.h.coerceAtLeast(b.min.h))
+        return if (w == item.home.w && h == item.home.h) item else item.copy(home = item.home.copy(w = w, h = h))
+    }
+
     fun items(): List<GridItem> {
         val pinned = buildList {
             prefs.getPanelApps().forEach { add("app:" + it) }
@@ -81,6 +94,7 @@ internal class PanelGridStore(val context: Context) {
         // Widgets keep their size in home-screen cells, so they span more panel columns when the
         // panel has more, smaller columns, and fewer when it has fewer.
         val saved = read(storage.getString(GRID_ITEMS, null)) { w, h -> Cell(0, 0, panelColumnsFor(w), panelRowsFor(h)) }
+            .map(::withinWidgetLimits)
         val items = saved.filter { it.widgetId != null || it.key in pinned }.toMutableList()
         val layout = grid
         val taken = layout.place(items).values.toMutableList()
