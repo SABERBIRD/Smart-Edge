@@ -31,6 +31,8 @@ and let go opens a menu).
   - widget: "Resize", "Widget settings" (only when the widget has a settings
     screen) and "Remove" (asks first, since the widget may lose its setup).
   Choosing an item or touching outside closes the menu.
+  The menu uses the panel's own look (the selected panel style and colours),
+  not a plain system popup (agreed 23.12.2026).
 - **Resize** shows the frame on that widget: drag inside it to move, drag a
   handle to resize. There is no Done button: a tap outside the frame or Back
   closes it, as on the home screen. The handles sit inside the widget (never
@@ -107,6 +109,12 @@ and let go opens a menu).
   widget can be added more than once, so each row has plus (add a copy) or
   minus (remove this copy) instead of an on/off switch. The tab loads in the
   background with a spinner.
+- Widget size (agreed to try 23.12.2026): widgets are measured in home-screen
+  cells, like Nova Launcher's subgrid. The panel's columns are a finer grid for
+  icons only: with 4 columns a 4-cell widget spans 4 columns, with 8 columns
+  the same widget spans 8, so it shows the same content and text size as on the
+  home screen at any column count. The resize frame steps in home-screen cells.
+  Icon scale does not change widgets.
 - No system widget picker window (it is broken on the owner's Nothing phone).
   Android's own "allow to create widgets" prompt can still appear once.
 
