@@ -142,6 +142,8 @@ class FloatingPanelService : Service() {
         const val TAG = "FloatingPanelService"
         /** How long the finger rests on "Back to panel" before the icon returns to the grid. */
         private const val BACK_TO_PANEL_DWELL_MS = 300L
+        /** How long after a widget tap a new foreground app counts as opened by that widget. */
+        private const val WIDGET_LAUNCH_WINDOW_MS = 2000L
         var isRunning = false
             private set
             
@@ -371,7 +373,10 @@ class FloatingPanelService : Service() {
                 val time = intent.getLongExtra(EXTRA_WINDOW_EVENT_TIME, 0L)
                 if (isPanelOpen && inputSession.canDismissForWindow(time)) {
                     Log.d(TAG, "Closing panel on foreground app change")
-                    closePanel()
+                    // Android doesn't tell a panel in advance that a widget tap opens an app, so
+                    // after a widget tap the panel goes at once instead of sliding out after the app.
+                    val fromWidget = android.os.SystemClock.uptimeMillis() - lastWidgetTap < WIDGET_LAUNCH_WINDOW_MS
+                    closePanel(immediate = fromWidget)
                 }
             }
             ACTION_SCREENSHOT -> {
@@ -804,6 +809,7 @@ class FloatingPanelService : Service() {
                 }
             }
             onAddClick = { isEdit -> togglePicker(isEdit) }
+            onWidgetTap = { lastWidgetTap = android.os.SystemClock.uptimeMillis() }
             onAppInfo = { pkg ->
                 closePanel()
                 try {
@@ -892,6 +898,7 @@ class FloatingPanelService : Service() {
     private val sideRect = android.graphics.Rect()
     private val dragOrigin = IntArray(2)
     private var lastAddedApp: String? = null
+    private var lastWidgetTap = 0L
     private val pickerRect = android.graphics.Rect()
 
     private fun initRootLayout() {
@@ -1328,7 +1335,8 @@ class FloatingPanelService : Service() {
                 then?.invoke()
             }
         }
-        if (animate) handler.postDelayed(expand, 250L) else expand()
+        // The panel grows back while All Apps slides out, with no wait in between.
+        if (animate) handler.post(expand) else expand()
         pickerPanelView?.let { picker ->
             picker.setEditMode(false)
             picker.invalidateAppList()

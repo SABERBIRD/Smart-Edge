@@ -306,7 +306,7 @@ class AppPickerActivity : AppCompatActivity() {
 
         override fun onBindViewHolder(holder: Holder, position: Int) {
             val row = rows[position]
-            val size = gridStore.bounds(row.info).default
+            val size = gridStore.bounds(row.info).home
             holder.tvName.text = row.label
             holder.tvPkg.text = "${row.app} · ${size.w}×${size.h}"
             Glide.with(this@AppPickerActivity).clear(holder.ivIcon)

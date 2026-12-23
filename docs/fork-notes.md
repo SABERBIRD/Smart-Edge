@@ -38,6 +38,14 @@ and let go opens a menu).
   closes it, as on the home screen. The handles sit inside the widget (never
   clipped by the panel edge), have a 48 dp touch area, and are excluded from
   the system back gesture near the screen edge.
+- **After dragging a resizable widget** and letting go, its resize frame
+  shows, as on the home screen (agreed 23.12.2026). Widgets that can't be
+  resized and icons just stay where they were dropped.
+- **A tap inside a widget that opens an app** hides the panel at once instead
+  of sliding it out after the app has appeared (agreed 23.12.2026). Android
+  doesn't tell the panel in advance that a widget tap opens an app, so the
+  panel goes the moment the new app's window is reported; buttons that work
+  inside the widget (play, toggles) leave the panel open.
 - The pinned panel has no pencil any more: everything it did is in the menu.
   Removing several apps at once is done with the check marks in All Apps edit
   mode, as in upstream.
@@ -69,7 +77,8 @@ and let go opens a menu).
   upstream edit tile (pencil) appears at the end of the column and turns on
   All Apps edit mode. In the column icons don't move, but dragging an app out
   to the split zones still works. When All Apps closes, the panel goes back to
-  its full grid with a short width animation.
+  its full grid with a short width animation that starts together with All
+  Apps sliding out, with no wait between them (agreed 23.12.2026).
 - Scroll positions (agreed 22.12.2026): opening All Apps shows the end of the
   column with the edit tile, as in upstream; closing it returns the full grid
   exactly to where it was. The one-column state never becomes the remembered
@@ -96,6 +105,19 @@ and let go opens a menu).
 - The two grid settings ("Panel grid", "All Apps grid") use icons in the same
   tile style.
 
+## Grid cells and icon size (agreed 23.12.2026)
+
+- Cells always keep their shape: they are never stretched or squashed to fill
+  the screen. When the chosen icon scale and column count don't fit the
+  screen width, the whole grid is scaled down until it fits.
+- All Apps and the one-column panel use the icon size the full pinned grid
+  really ends up with, so an icon is the same size everywhere.
+- No dashed cell grid is drawn, as in upstream; while dragging, only the
+  target outline shows.
+- The panel never grows taller than the screen at icon scales above 1. This
+  is an upstream bug (the max height was multiplied by the scale after it
+  was limited to the screen), so the fix belongs to the bug-fix PR.
+
 ## Widgets
 
 - Adding a widget with plus in the Widgets tab of All Apps: All Apps closes,
@@ -109,12 +131,14 @@ and let go opens a menu).
   widget can be added more than once, so each row has plus (add a copy) or
   minus (remove this copy) instead of an on/off switch. The tab loads in the
   background with a spinner.
-- Widget size (agreed to try 23.12.2026): widgets are measured in home-screen
-  cells, like Nova Launcher's subgrid. The panel's columns are a finer grid for
-  icons only: with 4 columns a 4-cell widget spans 4 columns, with 8 columns
-  the same widget spans 8, so it shows the same content and text size as on the
-  home screen at any column count. The resize frame steps in home-screen cells.
-  Icon scale does not change widgets.
+- Widget size (agreed 23.12.2026): widgets are measured in home-screen cells,
+  like Nova Launcher's subgrid. The panel's columns are a finer grid for icons
+  only: a widget keeps its size in home-screen cells and spans as many panel
+  columns as that takes, so with more columns it spans more of them. The
+  widget is told its real size and is not zoomed, so it shows the same
+  content and text size as on the home screen at any column count. The resize
+  frame steps in whole home-screen cells. A widget wider than the panel is
+  limited to the panel's width.
 - No system widget picker window (it is broken on the owner's Nothing phone).
   Android's own "allow to create widgets" prompt can still appear once.
 
@@ -135,7 +159,10 @@ built on the previous one:
    No separate keyboard PR. With "both sides", upstream turns the arrow,
    handles flings and sets margins by the saved side instead of the side the
    panel opened from; that fix belongs here too. So does the All Apps Back fix
-   (closing on the first Back when the search field only had focus).
+   (closing on the first Back when the search field only had focus), the
+   panel height limit at large icon scales, and the Ukrainian strings that
+   upstream still showed in English (with the default icon pack name taken
+   from the strings).
 2. **Grid only.** The pinned panel changes from fixed columns to a grid, plus
    the grid settings with previews for the pinned panel and for All Apps, and
    the tools laid out across the panel's width. While All Apps is open the

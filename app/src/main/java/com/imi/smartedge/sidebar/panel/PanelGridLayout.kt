@@ -5,7 +5,6 @@ import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.os.Build
 import android.util.AttributeSet
@@ -97,6 +96,12 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
     /** An app or widget held and released in place asks for its menu, as on the home screen. */
     var onItemMenu: ((key: String, anchor: View) -> Unit)? = null
 
+    /** A plain tap inside a widget; it may open an app through the widget itself. */
+    var onWidgetTap: (() -> Unit)? = null
+
+    /** A resizable widget was dragged and dropped: its resize frame opens, as on the home screen. */
+    var onResizeAfterDrag: ((String) -> Unit)? = null
+
     /** Editing (the resize frame) ended by a tap outside the selected widget. */
     var onEditDone: (() -> Unit)? = null
 
@@ -119,6 +124,12 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
         get() = store.cellHeight
 
     private fun dp(v: Int) = context.dpToPx(v).toFloat()
+
+    private val cellWidthDp
+        get() = store.cellWidth / resources.displayMetrics.density
+
+    private val cellHeightDp
+        get() = store.cellHeight / resources.displayMetrics.density
 
     private fun haptic() {
         if (prefs.hapticEnabled) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -209,7 +220,7 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
                 }
             views[item.key] = view
             addView(view)
-            if (view is WidgetTile) view.setSpan(cell, committed = true)
+            if (view is WidgetTile) view.setSpan(cell, committed = true, cellWidthDp, cellHeightDp)
         }
         requestLayout()
         invalidate()
@@ -260,7 +271,7 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
                 continue
             }
             if (v is WidgetTile) {
-                v.setSpan(c, committed = false)
+                v.setSpan(c, committed = false, cellWidthDp, cellHeightDp)
             } else {
                 // Eight columns can be narrower than the icon plus its normal padding.
                 // The edit tile has no app icon of its own size to fit.
@@ -351,6 +362,9 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
             return onTouchEvent(ev)
         } else if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
             removeCallbacks(longPress)
+            if (ev.actionMasked == MotionEvent.ACTION_UP && pressed?.startsWith("widget:") == true &&
+                !movedPastLongPressSlop(ev)
+            ) onWidgetTap?.invoke()
         } else if (ev.actionMasked == MotionEvent.ACTION_MOVE && movedPastLongPressSlop(ev)) {
             removeCallbacks(longPress)
         }
@@ -461,6 +475,7 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
         }
         move(ev.x, ev.y)
         var refresh = false
+        var frameAfter = false
         if (moving) {
             val c = preview?.get(key)
             // A move preview exists only while valid; a resize keeps its last size that fit.
@@ -476,9 +491,12 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
             }
             if (editing) selected = key
             haptic()
+            val b = if (!editing && edge == Edge.MOVE) bounds(key) else null
+            frameAfter = b != null && (b.widths.size > 1 || b.heights.size > 1)
         }
         resetGesture()
         if (refresh) onRemoved?.invoke()
+        if (frameAfter) onResizeAfterDrag?.invoke(key)
         invalidate()
     }
 
@@ -550,7 +568,7 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
         if (edge != Edge.LEFT && edge != Edge.RIGHT) autoScroll(y)
         val ix = (dx / cw).roundToInt()
         val iy = (dy / ch).roundToInt()
-        val target =
+        val raw =
             when (edge) {
                 Edge.LEFT -> Cell(c.x + ix, c.y, c.w - ix, c.h)
                 Edge.RIGHT -> c.copy(w = c.w + ix)
@@ -559,6 +577,7 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
                 else -> c.copy(x = c.x + ix, y = c.y + iy)
             }
         val resize = edge != Edge.MOVE
+        val target = if (resize) snapToHomeCells(key, c, raw) else raw
         val inside = x >= 0 && x < width && y >= 0 && y < height
         // Items may go into the spare empty row; that row then becomes content and a new one appears.
         val withinRows = target.y >= 0 && target.y + target.h <= gestureRows
@@ -591,6 +610,23 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
             }
         requestLayout()
         invalidate()
+    }
+
+    /**
+     * The resize frame steps in whole home-screen cells: the size snaps to the nearest panel size
+     * that matches one, keeping the opposite edge in place.
+     */
+    private fun snapToHomeCells(key: String, start: Cell, c: Cell): Cell {
+        val b = bounds(key) ?: return c
+        val w = b.widths.minByOrNull { abs(it - c.w) } ?: c.w
+        val h = b.heights.minByOrNull { abs(it - c.h) } ?: c.h
+        return when (edge) {
+            Edge.LEFT -> Cell(start.x + start.w - w, c.y, w, c.h)
+            Edge.RIGHT -> c.copy(w = w)
+            Edge.TOP -> Cell(c.x, start.y + start.h - h, c.w, h)
+            Edge.BOTTOM -> c.copy(h = h)
+            else -> c
+        }
     }
 
     private fun resetGesture() {
@@ -658,22 +694,7 @@ class PanelGridLayout(context: Context, attrs: AttributeSet? = null) : FrameLayo
     override fun dispatchDraw(canvas: Canvas) {
         updateGestureExclusion()
         val showCells = (editing || isDragging) && !listMode
-        if (showCells) {
-            paint.color = 0x24FFFFFF
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = dp(1)
-            paint.pathEffect = DashPathEffect(floatArrayOf(dp(4), dp(3)), 0f)
-            for (y in 0 until displayRows()) for (x in 0 until cols) canvas.drawRoundRect(
-                x * cw + 2,
-                y * ch + 2f,
-                (x + 1) * cw - 2,
-                (y + 1) * ch - 2f,
-                dp(14),
-                dp(14),
-                paint,
-            )
-            paint.pathEffect = null
-        }
+        // No visible cell grid, as in upstream; only the drop target and the frame are drawn.
         super.dispatchDraw(canvas)
         if (!showCells) return
         val target = (if (moving) lastTarget else null) ?: (preview ?: positions)[selected] ?: return

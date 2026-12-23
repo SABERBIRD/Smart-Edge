@@ -13,6 +13,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.doOnNextLayout
@@ -122,9 +123,8 @@ class SidePanelView @JvmOverloads constructor(
 
     private val springRotation: SpringAnimation = SpringAnimation(binding.btnClose, SpringAnimation.ROTATION)
 
-    private fun getFinalScaleFactor(): Float {
-        return context.getAutoScalingFactor() * panelPrefs.scaleFactor
-    }
+    // The icon scale the grid really uses, reduced when the columns don't fit the screen.
+    private fun getFinalScaleFactor(): Float = store.scale
 
     private val updateHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val updateRunnable = object : Runnable {
@@ -209,6 +209,8 @@ class SidePanelView @JvmOverloads constructor(
         binding.panelGrid.onRemoved = { refreshGrid(); onAppsChanged?.invoke() }
         binding.panelGrid.onItemMenu = { key, anchor -> showItemMenu(key, anchor) }
         binding.panelGrid.onEditDone = { setGridEditing(false) }
+        binding.panelGrid.onResizeAfterDrag = { key -> editWith(key) }
+        binding.panelGrid.onWidgetTap = { onWidgetTap?.invoke() }
         binding.panelGrid.scroller = binding.rvPanelApps
         binding.rvPanelApps.setOnScrollChangeListener { _, _, y, _, _ ->
             // The one-column state while All Apps is open is not the panel's own scroll position.
@@ -513,39 +515,81 @@ class SidePanelView @JvmOverloads constructor(
     }
 
     var onAppInfo: ((String) -> Unit)? = null
+    var onWidgetTap: (() -> Unit)? = null
     var onWidgetSettings: ((Int) -> Unit)? = null
 
     /**
      * The menu for an app or widget held and released in place, as on the home screen. Choosing
      * an action or touching outside closes it; nothing needs confirming afterwards.
      */
+    private var itemMenu: android.widget.PopupWindow? = null
+
+    /** The hold menu, drawn in the selected panel design rather than as a plain system menu. */
     private fun showItemMenu(key: String, anchor: View) {
-        val themed = android.view.ContextThemeWrapper(context, R.style.Theme_SidePanel_M3)
-        val menu = android.widget.PopupMenu(themed, anchor)
         val widgetId = key.removePrefix("widget:").toIntOrNull()
+        val entries = mutableListOf<Pair<Int, Int>>()
         if (widgetId != null) {
             val info = android.appwidget.AppWidgetManager.getInstance(context).getAppWidgetInfo(widgetId)
-            if (!pickerOpen) menu.menu.add(0, MENU_RESIZE, 0, R.string.grid_menu_resize)
-            if (info?.configure != null) menu.menu.add(0, MENU_SETTINGS, 1, R.string.grid_menu_widget_settings)
-            menu.menu.add(0, MENU_REMOVE, 2, R.string.grid_menu_remove)
+            if (!pickerOpen) entries += MENU_RESIZE to R.string.grid_menu_resize
+            if (info?.configure != null) entries += MENU_SETTINGS to R.string.grid_menu_widget_settings
+            entries += MENU_REMOVE to R.string.grid_menu_remove
         } else {
             val app = adapter.currentList.firstOrNull { "app:" + it.identifier == key }
-            if (app?.type == AppInfo.Type.APP) menu.menu.add(0, MENU_APP_INFO, 0, R.string.grid_menu_app_info)
-            menu.menu.add(0, MENU_REMOVE, 1, R.string.grid_menu_remove_from_panel)
+            if (app?.type == AppInfo.Type.APP) entries += MENU_APP_INFO to R.string.grid_menu_app_info
+            entries += MENU_REMOVE to R.string.grid_menu_remove_from_panel
         }
-        menu.setOnMenuItemClickListener { item ->
-            when (item.itemId) {
-                MENU_RESIZE -> editWith(key)
-                MENU_SETTINGS -> widgetId?.let { onWidgetSettings?.invoke(it) }
-                MENU_APP_INFO ->
-                    adapter.currentList.firstOrNull { "app:" + it.identifier == key }
-                        ?.let { onAppInfo?.invoke(it.packageName) }
-                MENU_REMOVE -> binding.panelGrid.removeItem(key)
+        val style = PanelThemeHelper.buildPanelStyle(context, panelPrefs)
+        val textColor = if (style.isLightMode) Color.parseColor("#D9000000") else Color.WHITE
+        val density = resources.displayMetrics.density
+        val list = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = (6 * density).toInt()
+            setPadding(0, pad, 0, pad)
+            background = style.background.constantState?.newDrawable(resources)?.mutate() ?: style.background
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                elevation = 8 * density
+                clipToOutline = true
             }
-            true
+            minimumWidth = (168 * density).toInt()
         }
+        val ripple = android.util.TypedValue().also {
+            context.theme.resolveAttribute(android.R.attr.selectableItemBackground, it, true)
+        }
+        val popup = android.widget.PopupWindow(
+            list,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            true
+        )
+        for ((id, label) in entries) {
+            list.addView(TextView(context).apply {
+                setText(label)
+                setTextColor(textColor)
+                textSize = 14f
+                val h = (18 * density).toInt()
+                setPadding(h, (12 * density).toInt(), h, (12 * density).toInt())
+                if (ripple.resourceId != 0) setBackgroundResource(ripple.resourceId)
+                setOnClickListener {
+                    popup.dismiss()
+                    when (id) {
+                        MENU_RESIZE -> editWith(key)
+                        MENU_SETTINGS -> widgetId?.let { onWidgetSettings?.invoke(it) }
+                        MENU_APP_INFO ->
+                            adapter.currentList.firstOrNull { "app:" + it.identifier == key }
+                                ?.let { onAppInfo?.invoke(it.packageName) }
+                        MENU_REMOVE -> binding.panelGrid.removeItem(key)
+                    }
+                }
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        popup.isOutsideTouchable = true
+        popup.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) popup.elevation = 8 * density
+        popup.setOnDismissListener { if (itemMenu === popup) itemMenu = null }
+        itemMenu?.dismiss()
+        itemMenu = popup
         try {
-            menu.show()
+            popup.showAsDropDown(anchor, 0, (4 * density).toInt())
         } catch (e: RuntimeException) {
             android.util.Log.w("SidePanelView", "Cannot show the item menu", e)
         }

@@ -521,7 +521,7 @@ class AppPickerPanelView @JvmOverloads constructor(
                 val app = runCatching {
                     pm.getApplicationLabel(pm.getApplicationInfo(info.provider.packageName, 0)).toString()
                 }.getOrDefault(info.provider.packageName)
-                val size = gridStore.bounds(info).default
+                val size = gridStore.bounds(info).home
                 WidgetEntry(
                     info,
                     info.loadLabel(pm),
@@ -1063,7 +1063,7 @@ class AppPickerPanelView @JvmOverloads constructor(
 
         override fun onBindViewHolder(holder: PickerViewHolder, position: Int) {
             val app = getItem(position)
-            val scale = context.getAutoScalingFactor() * panelPrefs.scaleFactor
+            val scale = gridStore.scale // the size the pinned grid really uses
             val baseIconSize = 44
             val baseTextSize = 10f
 
@@ -1194,7 +1194,7 @@ class AppPickerPanelView @JvmOverloads constructor(
                 is PickerViewHolder -> {
                     val appItem = getItem(position) as PickerItem.App
                     val app = appItem.app
-                    val scale = context.getAutoScalingFactor() * panelPrefs.scaleFactor
+                    val scale = gridStore.scale // the size the pinned grid really uses
                     val isRich = panelPrefs.uiTheme == PanelPreferences.THEME_RICH
                     val cols = panelPrefs.pickerColumns
 
