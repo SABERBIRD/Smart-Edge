@@ -37,7 +37,8 @@ and let go opens a menu).
   room below, and always stays on the screen.
 - **Resize** shows the frame on that widget: drag inside it to move, drag a
   handle to resize. There is no Done button: any tap or hold anywhere except
-  the framed widget (another icon, empty space, outside the panel) or Back
+  the framed widget (another icon, empty space, the tools, the arrow, outside
+  the panel) or Back
   closes it at once and returns to the normal state, as on the home screen
   (agreed 23.12.2026). That touch does nothing else. The handles sit inside the widget (never
   clipped by the panel edge), have a 48 dp touch area, and are excluded from

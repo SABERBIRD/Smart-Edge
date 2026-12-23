@@ -621,13 +621,18 @@ class SidePanelView @JvmOverloads constructor(
      * Whether a screen point falls on the visible panel. The view itself spans the screen's
      * height, so its own bounds would also take touches above and below the panel.
      */
-    fun containsPanelAt(rawX: Float, rawY: Float): Boolean {
-        val panel = binding.panelContainer
-        if (panel.visibility != View.VISIBLE) return false
-        panel.getLocationOnScreen(panelLocation)
-        val x = rawX - panelLocation[0]
-        val y = rawY - panelLocation[1]
-        return x >= 0 && y >= 0 && x < panel.width * panel.scaleX && y < panel.height * panel.scaleY
+    fun containsPanelAt(rawX: Float, rawY: Float): Boolean = contains(binding.panelContainer, rawX, rawY)
+
+    /** Whether a screen point falls on the pinned grid itself (not the tools or the arrow). */
+    fun containsGridAt(rawX: Float, rawY: Float): Boolean = contains(binding.panelGrid, rawX, rawY)
+
+    private val visibleRect = android.graphics.Rect()
+
+    // Only the part that is really on screen counts: the grid scrolls, so parts of it are hidden.
+    private fun contains(panel: View, rawX: Float, rawY: Float): Boolean {
+        if (panel.visibility != View.VISIBLE || !panel.getGlobalVisibleRect(visibleRect)) return false
+        panel.rootView.getLocationOnScreen(panelLocation)
+        return visibleRect.contains((rawX - panelLocation[0]).toInt(), (rawY - panelLocation[1]).toInt())
     }
 
     fun navigateBack() {

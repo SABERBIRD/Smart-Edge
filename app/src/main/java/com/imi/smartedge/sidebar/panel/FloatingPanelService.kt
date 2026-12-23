@@ -929,7 +929,11 @@ class FloatingPanelService : Service() {
                     val outside = !onPicker(ev) && sidePanelView?.containsPanelAt(ev.rawX, ev.rawY) != true
                     if (outside && isPickerOpen) {
                         outsideGesture = true
-                    } else if (outside && sidePanelView?.isGridEditing == true) {
+                    } else if (sidePanelView?.isGridEditing == true &&
+                        sidePanelView?.containsGridAt(ev.rawX, ev.rawY) != true
+                    ) {
+                        // Outside the grid (beside the panel, on the tools or the arrow) a touch
+                        // only closes the resize frame; inside it the grid decides.
                         outsideGesture = true
                         sidePanelView?.setGridEditing(false)
                     }
